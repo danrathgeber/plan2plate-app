@@ -2761,17 +2761,17 @@ function openGroceryList(mode = 'pantry') {
     const total = h('p', { class: 'savebar' });
     const count = () => { total.textContent = fromList().length + ' of ' + items.length + ' items in ' + (mode === 'order' ? 'this' : 'your next') + ' order · ' + money(listTotal()); };
     const rows = items.map(g => {
-      const cb = h('input', { type: 'checkbox', checked: !g.skip, onchange: e => { g.skip = !e.target.checked; save(); count(); } });
+      const cb = h('input', { type: 'checkbox', checked: !g.skip, onchange: e => { g.skip = !e.target.checked; save(); draw(); } });
       boxes.push([cb, g]);
       return h('label', { class: 'card row check' }, cb,
         h('div', { class: 'grow' }, h('b', {}, g.name),
           h('div', {}, h('span', { class: 'tag' + (g.reason === 'added' ? '' : ' warn') }, REASON[g.reason] || 'On your list'),
             g.pid && inMeals.has(g.pid) ? h('span', { class: 'tag lock' }, 'Also in this week’s meals') : null)),
-        h('div', { class: 'col' }, h('span', { class: 'num nowrap' }, money(g.qty * (g.sale ?? g.price))),
+        h('div', { class: 'col' }, h('span', { class: 'num nowrap' }, g.skip ? '—' : money(g.qty * (g.sale ?? g.price))),
           h('div', { class: 'row' }, qtyControl(g.skip ? 0 : g.qty, v => { if (v === 0) g.skip = true; else { g.qty = v; g.skip = false; } save(); draw(); }, 0),
             delBtn(e => { e.preventDefault(); g.skip = true; save(); draw(); }, g.name))));
     });
-    const setAll = on => { for (const [cb, g] of boxes) { cb.checked = on; g.skip = !on; } save(); count(); };
+    const setAll = on => { for (const [, g] of boxes) g.skip = !on; save(); draw(); };
     count();
     const done = () => h('button', { class: 'btn', onclick: () => { closeSheet(); render(); } }, 'Done');
     const unticked = items.filter(g => g.skip).length;
@@ -2993,12 +2993,16 @@ function pushSheetState() {
 }
 function openSheet(...content) {
   const had = document.getElementById('sheet');
-  if (had) had.remove(); // replacing one pop-up with the next: no extra Back step
   const panel = h('div', { class: 'panel' },
     h('div', { class: 'sheet-top' }, h('button', { class: 'sheet-x', 'aria-label': 'Close', title: 'Close', onclick: () => closeSheet() }, '✕')),
     ...content);
+  // Redrawing the same pop-up (same title) after a tick or a +/-: keep it scrolled where it was.
+  const title = el => { const t = el && el.querySelector('h2'); return t ? t.textContent : null; };
+  const keep = had && title(had) && title(had) === title(panel) ? had.querySelector('.panel').scrollTop : 0;
+  if (had) had.remove(); // replacing one pop-up with the next: no extra Back step
   const sheet = h('div', { class: 'sheet', id: 'sheet', role: 'dialog', 'aria-modal': 'true', onclick: e => { if (e.target.id === 'sheet') closeSheet(); } }, panel);
   document.body.append(sheet);
+  if (keep) panel.scrollTop = keep;
   pushSheetState();
   return panel;
 }
