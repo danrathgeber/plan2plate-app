@@ -192,6 +192,8 @@ label.check input[type=checkbox] { width: 22px; height: 22px; accent-color: var(
 .sheet-top::before { content: ''; width: 40px; height: 5px; border-radius: 3px; background: rgba(31,59,45,.18); margin-left: calc(50% - 20px - 16px); }
 .sheet-x { width: 38px; height: 38px; border-radius: 50%; border: 0; background: rgba(31,59,45,.10); color: #1F3B2D; font-size: 17px; font-weight: 700; cursor: pointer; display: flex; align-items: center; justify-content: center; }
 .sheet-x:hover { background: rgba(31,59,45,.18); }
+.result-row { align-items: center; cursor: default; }
+.result-row .add-btn { flex: none; white-space: nowrap; }
 
 </style>
 </head>
@@ -2313,21 +2315,12 @@ const listTotal = () => fromList().reduce((t, e) => t + e.qty * (e.sale ?? e.pri
 const extrasTotal = () => orderExtras().reduce((t, e) => t + e.qty * (e.sale ?? e.price), 0);
 function extrasSection() {
   const box = h('div', { class: 'card', id: 'extrasCard' });
-  const results = h('div', { class: 'results' });
-  const search = h('input', { type: 'search', class: 'search', placeholder: CATALOG ? 'Search ' + CATALOG.items.length.toLocaleString() + ' Save-On items: coffee, paper towels, snacks…' : 'Loading the Save-On catalogue…',
-    oninput: () => {
-      const words = search.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
-      if (!words.length || !CATALOG) { results.replaceChildren(); return; }
-      const hits = [];
-      for (const c of CATALOG.items) { if (words.every(w => c[1].toLowerCase().includes(w))) { hits.push(c); if (hits.length >= 40) break; } }
-      hits.sort((a, b) => a[1].length - b[1].length);
-      results.replaceChildren(...(hits.length ? hits.slice(0, 10).map(c => h('button', { class: 'result', onclick: () => {
-        const have = state.extras.find(e => e.sku === c[0]);
-        if (have) have.qty++; else { const g = groceryFromCatalog(c, 'added'); state.extras.push({ sku: c[0], name: c[1], price: c[5], sale: c[6], qty: 1, pid: g.pid, size: g.size }); }
-        save(); render(); toast('Added ' + shortName(c[1]));
-      } }, h('span', {}, c[1]), h('span', { class: 'quiet nowrap' }, money(c[6] ?? c[5]) + (c[6] != null ? ' sale' : '')))) : [h('p', { class: 'quiet' }, 'No match. Try a shorter word.')]));
-    } });
-  box.append(h('h3', {}, 'Add other items'), h('p', { class: 'quiet' }, 'Household items, snacks, drinks or anything else from Save-On, just for this order.'), search, results);
+  const search = catalogSearch(c => {
+    const have = state.extras.find(e => e.sku === c[0]);
+    if (have) have.qty++; else { const g = groceryFromCatalog(c, 'added'); state.extras.push({ sku: c[0], name: c[1], price: c[5], sale: c[6], qty: 1, pid: g.pid, size: g.size }); }
+    save(); render(); toast('Added ' + shortName(c[1]) + ' to this order');
+  }, 'Search ' + (CATALOG ? CATALOG.items.length.toLocaleString() + ' ' : '') + 'Save-On items: coffee, paper towels, snacks…', 'extras', sku => { const e = state.extras.find(x => x.sku === sku); return e ? e.qty : 0; });
+  box.append(h('h3', {}, 'Add other items'), h('p', { class: 'quiet' }, 'Household items, snacks, drinks or anything else from Save-On, just for this order.'), search);
   for (const e of state.extras) {
     box.append(h('div', { class: 'row extra' },
       h('div', { class: 'grow' }, e.name, e.sale != null ? h('div', {}, h('span', { class: 'tag sale' }, 'Sale ' + money(e.sale) + ' (reg. ' + money(e.price) + ')')) : null),
@@ -2406,18 +2399,49 @@ function groceryButton() {
   const n = state.groceryList.length;
   return h('button', { class: 'btn secondary', onclick: openGroceryList }, '🛒 Grocery list' + (n ? ' (' + n + ')' : ''));
 }
-function catalogSearch(onPick, placeholder) {
+// Search the Save-On catalogue. Each result has an Add button; the search stays open so several
+// items can be added in a row (the query is remembered across redraws by `key`).
+const searchQuery = {};
+// Best matches first: the word at the start of the name ("Bananas - Yellow"), then foods used in recipes,
+// then fresh aisles, then shorter names. Scans the whole catalogue.
+const CORE_SKU = new Set(PRODUCTS.map(p => p.sku).filter(Boolean));
+function rankCatalog(words) {
+  const scored = [];
+  const lead = words[0].replace(/s$/, '');
+  for (const c of CATALOG.items) {
+    const n = c[1].toLowerCase();
+    if (!words.every(w => n.includes(w))) continue;
+    const head = n.split(' - ')[0];
+    let sc = 0;
+    if (head.startsWith(lead)) sc += 3; else if (new RegExp('\\b' + lead).test(head)) sc += 2;
+    if (new RegExp('^[^-]*-\\s*' + lead).test(n)) sc += 2; // "Western Family - Bananas…"
+    if (CORE_SKU.has(c[0])) sc += 8; // the everyday product P2P buys for recipes
+    else if (c[7]) sc += 3;
+    if (/Produce|Meat|Dairy|Bakery|Deli/.test(c[2] || '')) sc += 1;
+    scored.push([sc - n.length / 200, c]);
+  }
+  return scored.sort((a, b) => b[0] - a[0]).map(x => x[1]);
+}
+function catalogSearch(onPick, placeholder, key = 'default', countOf = () => 0) {
   const results = h('div', { class: 'results' });
-  const search = h('input', { type: 'search', class: 'search', placeholder: CATALOG ? placeholder : 'Loading the Save-On catalogue…', oninput: () => {
-    const words = search.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const draw = () => {
+    const q = searchQuery[key] || '';
+    const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
     if (!words.length || !CATALOG) { results.replaceChildren(); return; }
-    const hits = [];
-    for (const c of CATALOG.items) { if (words.every(w => c[1].toLowerCase().includes(w))) { hits.push(c); if (hits.length >= 40) break; } }
-    hits.sort((a, b) => a[1].length - b[1].length);
-    results.replaceChildren(...(hits.length ? hits.slice(0, 10).map(c => h('button', { class: 'result', onclick: () => { search.value = ''; results.replaceChildren(); onPick(c); } },
-      h('span', {}, c[1]), h('span', { class: 'quiet nowrap' }, money(c[6] ?? c[5]) + (c[6] != null ? ' sale' : '')))) : [h('p', { class: 'quiet' }, 'No match. Try a shorter word.')]));
-  } });
-  return h('div', {}, search, results);
+    const hits = rankCatalog(words);
+    results.replaceChildren(...(hits.length ? hits.slice(0, 10).map(c => {
+      const n = countOf(c[0]);
+      return h('div', { class: 'result result-row' },
+        h('div', { class: 'grow' }, h('div', {}, c[1]), h('div', { class: 'quiet' }, money(c[6] ?? c[5]) + (c[6] != null ? ' · on sale' : '') + (n ? ' · ' + n + ' in order' : ''))),
+        h('button', { class: 'btn small add-btn', 'aria-label': 'Add ' + c[1], onclick: () => onPick(c) }, n ? '+ 1 more' : '+ Add'));
+    }) : [h('p', { class: 'quiet' }, 'No match. Try a shorter word.')]));
+  };
+  const search = h('input', { type: 'search', class: 'search', placeholder: CATALOG ? placeholder : 'Loading the Save-On catalogue…', value: searchQuery[key] || '',
+    oninput: () => { searchQuery[key] = search.value; draw(); } });
+  draw();
+  const wrap = h('div', {}, search, results);
+  if (searchQuery[key]) setTimeout(() => { if (document.activeElement === document.body) { search.focus({ preventScroll: true }); } }, 0);
+  return wrap;
 }
 function openGroceryList() {
   const draw = () => {
@@ -2427,7 +2451,7 @@ function openGroceryList() {
       h('button', { class: 'btn small secondary', title: 'Remove', onclick: () => { state.groceryList = state.groceryList.filter(x => x !== g); save(); draw(); } }, '✕')));
     openSheet(h('h2', {}, '🛒 Grocery list'),
       h('p', { class: 'quiet' }, 'Anything you mark empty, staples that run out while cooking, and anything you add here. They’re added to your next order automatically; untick any you don’t need on the List tab.'),
-      catalogSearch(c => { addToGroceryList(groceryFromCatalog(c, 'added')); save(); draw(); toast('Added ' + shortName(c[1])); }, 'Add an item: coffee, paper towels, milk…'),
+      catalogSearch(c => { addToGroceryList(groceryFromCatalog(c, 'added')); save(); draw(); toast('Added ' + shortName(c[1]) + ' to your grocery list'); }, 'Add an item: coffee, paper towels, milk…', 'grocery', sku => { const g = state.groceryList.find(x => x.sku === sku); return g ? g.qty : 0; }),
       ...(rows.length ? rows : [h('p', { class: 'muted' }, 'Your grocery list is empty.')]),
       h('div', { class: 'row', style: 'margin-top:12px' }, h('button', { class: 'btn', onclick: () => { closeSheet(); render(); } }, 'Done')));
   };
