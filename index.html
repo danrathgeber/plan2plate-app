@@ -350,6 +350,26 @@ input[type=checkbox] { accent-color: var(--brand-dark); }
 @media (min-width: 1500px) { main .pantry-list { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .grocery-note-row { align-items: center; }
 .grocery-note { flex: 1 1 260px; margin: 0; font-size: 14px; line-height: 1.4; color: var(--brand-deep, #0F5A2B); background: var(--brand-tint, #E8F7EE); border: 1px solid #BFE8CC; border-radius: 12px; padding: 9px 12px; }
+/* savings breakdown */
+.save-split h3 { margin: 0 0 10px; }
+.split-bar { display: flex; height: 12px; border-radius: 8px; overflow: hidden; background: #E9EFEA; margin-bottom: 12px; }
+.split-bar span { display: block; height: 100%; }
+.sb-sale { background: #E0892B; }
+.sb-fresh { background: var(--brand, #27BD5C); }
+.sb-shelf { background: #B9C2BC; }
+.split-row { display: flex; align-items: flex-start; gap: 10px; padding: 8px 0; border-top: 1px solid rgba(23,36,28,.07); }
+.split-row:first-of-type { border-top: 0; }
+.split-row .dot { flex: none; width: 12px; height: 12px; border-radius: 50%; margin-top: 5px; }
+.split-row .quiet { font-size: 13px; }
+.split-row.total { font-weight: 700; font-size: 17px; }
+.split-row.total b { color: var(--brand-dark, #178A42); }
+.split-row.muted-row { color: #5E6A62; }
+.split-items { margin-top: 8px; border-top: 1px solid rgba(23,36,28,.07); padding-top: 8px; }
+.split-items summary { cursor: pointer; font-weight: 600; color: var(--brand-dark, #178A42); padding: 4px 0; }
+.split-item { display: flex; gap: 10px; padding: 6px 0; font-size: 15px; border-bottom: 1px dashed rgba(23,36,28,.08); }
+.win-chip.shelf { background: #EEF1EF; color: #6B766F; border-color: #DDE3DF; }
+.win-chip.shelf b { color: #5E6A62; }
+.win-note { font-size: 13px; color: #4E5A52; margin-top: 10px; }
 
 </style>
 </head>
@@ -1994,6 +2014,10 @@ function listAdj() {
   if (!state.listAdj || state.listAdj.sig !== sig) state.listAdj = { sig, items: {} };
   return state.listAdj.items;
 }
+// Fresh food spoils if it isn't used, so using it up is a real saving. Shelf-stable food (rice, pasta,
+// canned goods, frozen) would keep anyway: meals still use it, but it isn't counted as money saved.
+const FRESH_DAYS = 30;
+const isFresh = pid => ((PMAP[pid] && PMAP[pid].shelf) || 365) <= FRESH_DAYS;
 function computeList() {
   const needs = {};
   for (const m of state.plan) {
@@ -2002,7 +2026,7 @@ function computeList() {
   }
   const pantry = availableTotals();
   const rows = [];
-  let cost = 0, planCost = 0, regularNoPlan = 0, saleNoPantry = 0, pantryUsedValue = 0;
+  let cost = 0, planCost = 0, regularNoPlan = 0, saleNoPantry = 0, pantryUsedValue = 0, freshPart = 0, shelfPart = 0;
   for (const [pid, need] of Object.entries(needs)) {
     const p = prod(pid);
     const fromPantry = Math.min(need, pantry[pid] || 0);
@@ -2018,7 +2042,9 @@ function computeList() {
     regularNoPlan += packsNoPantry * p.price;
     saleNoPantry += packsNoPantry * eff(p);
     pantryUsedValue += fromPantry * p.price / p.size;
-    rows.push({ p, need, fromPantry, toBuy, packs, planPacks, off, changed: !!adj, leftover: packs * p.size - toBuy, onSale: p.sale != null && p.sale < p.price });
+    const fresh = isFresh(pid), pantrySave = (packsNoPantry - planPacks) * eff(p); // packs you don't have to buy
+    if (fresh) freshPart += pantrySave; else shelfPart += pantrySave;
+    rows.push({ p, need, fromPantry, toBuy, packs, planPacks, off, changed: !!adj, leftover: packs * p.size - toBuy, onSale: p.sale != null && p.sale < p.price, fresh, pantrySave });
   }
   rows.sort((a, b) => a.p.aisle.localeCompare(b.p.aisle) || a.p.name.localeCompare(b.p.name));
   // Value of pantry food used by meals carried over from last week (counted first, as they were bought for them).
@@ -2033,9 +2059,11 @@ function computeList() {
     rows, cost,
     // Savings compare the planned meals with buying them without a plan; extra packs you add
     // or ingredients you untick change what you pay, not what the plan saved.
-    saved: regularNoPlan - planCost,
+    // Saved = this week's sales + fresh food you already had. Shelf-stable pantry food is shown but not counted.
+    saved: (regularNoPlan - saleNoPantry) + freshPart,
     salePart: regularNoPlan - saleNoPantry,
-    pantryPart: saleNoPantry - planCost,
+    pantryPart: freshPart,
+    shelfPart,
     pantryUsedValue,
   };
 }
@@ -2411,7 +2439,7 @@ function renderList(main) {
       h('div', { class: 'card' }, h('div', { class: 'stat' }, String(buy.length + orderExtras().length)), h('div', { class: 'label' }, 'Items'))),
     ...(ex > 0 ? [h('p', { class: 'quiet' }, 'Includes ' + money(ex) + ' of grocery-list and other items.')] : []),
     ...(removed ? [h('p', { class: 'quiet' }, removed + ' meal ingredient' + (removed > 1 ? 's' : '') + ' unticked: make sure you have them before cooking.')] : []),
-    h('div', { class: 'savebar' }, 'Savings: ', money(L.salePart), ' from this week’s sales, ', money(L.pantryPart), ' from food you already have' + (L.carriedValue > 0.5 ? ' (' + money(L.carriedValue) + ' of it from meals you skipped last week)' : '') + '.'));
+    h('div', { class: 'savebar' }, 'Savings: ', money(L.salePart), ' from this week’s sales, ', money(L.pantryPart), ' from fresh food you already have' + (L.carriedValue > 0.5 ? ' (including meals you skipped last week)' : '') + '.' + (L.shelfPart > 0.5 ? ' Shelf-stable pantry food (' + money(L.shelfPart) + ') is used too but not counted, since it keeps.' : '')));
   if (unmarked().length) {
     main.append(h('div', { class: 'card row' },
       h('div', { class: 'grow' }, h('b', {}, unmarked().length + ' meal' + (unmarked().length > 1 ? 's' : '') + ' from your last order not marked'),
@@ -2487,7 +2515,7 @@ function markOrdered(L) {
   for (const g of state.groceryList) g.skip = false; // unticked ones come back ticked next time
   const fulfil = orderSummary();
   state.order.date = ''; state.order.window = ''; // keep pickup/delivery choice and address for next week
-  state.history.push({ date: today(), fulfil, cost: L.cost + ex, saved: L.saved, salePart: L.salePart, pantryPart: L.pantryPart, reused: L.carriedValue, meals: state.plan.length });
+  state.history.push({ date: today(), fulfil, cost: L.cost + ex, saved: L.saved, salePart: L.salePart, pantryPart: L.pantryPart, shelfPart: L.shelfPart, reused: L.carriedValue, meals: state.plan.length, freshItems: L.rows.filter(r => r.fresh && r.pantrySave > 0.005).map(r => [r.p.id, Math.round(r.pantrySave * 100) / 100]) });
   state.cooking = { date: today(), meals: state.plan.map(m => ({ rid: m.rid, type: m.type, done: false })) };
   state.plan = []; state.restockAsked = ''; state.listAdj = null;
   save(); tab = 'cook'; render();
@@ -2536,16 +2564,18 @@ function pantryWinCard(L) {
   if (!covered.length && !partly.length) return null;
   const val = r => r.fromPantry * r.p.price / r.p.size;
   const fullVal = covered.reduce((t, r) => t + val(r), 0), partVal = partly.reduce((t, r) => t + val(r), 0);
-  const chip = r => h('span', { class: 'win-chip' }, h('b', {}, nameOfPid(r.p.id)), ' ', h('span', {}, fmtQty(r.fromPantry, r.p.unit)));
+  const chip = r => h('span', { class: 'win-chip' + (r.fresh ? '' : ' shelf'), title: r.fresh ? 'Fresh: counted in your savings' : 'Shelf-stable: used, but not counted as savings' }, h('b', {}, nameOfPid(r.p.id)), ' ', h('span', {}, fmtQty(r.fromPantry, r.p.unit)));
+  const anyShelf = covered.concat(partly).some(r => !r.fresh);
   return h('div', { class: 'card pantry-win' },
     h('div', { class: 'win-head' }, h('div', { class: 'win-ico' }, '♻️'),
       h('div', { class: 'grow' }, h('h3', {}, 'Already in your kitchen'),
         h('div', { class: 'win-sub' }, 'Your meals use food you already have, so this order skips it. Amounts shown are what the meals will use.')),
-      h('div', { class: 'win-amt' }, h('div', { class: 'win-big' }, money(L.pantryPart)), h('div', { class: 'win-lbl' }, 'saved'))),
+      h('div', { class: 'win-amt' }, h('div', { class: 'win-big' }, money(L.pantryPart)), h('div', { class: 'win-lbl' }, 'fresh food saved'))),
     covered.length ? h('div', {}, h('div', { class: 'win-title' }, 'Fully covered · ' + covered.length + ' item' + (covered.length > 1 ? 's' : '') + ' you won’t buy'),
       h('div', { class: 'win-chips' }, ...covered.map(chip))) : null,
     partly.length ? h('div', {}, h('div', { class: 'win-title' }, 'Partly covered · buying less of ' + partly.length + ' item' + (partly.length > 1 ? 's' : '')),
-      h('div', { class: 'win-chips' }, ...partly.map(chip))) : null);
+      h('div', { class: 'win-chips' }, ...partly.map(chip))) : null,
+    anyShelf ? h('div', { class: 'win-note' }, h('span', { class: 'win-chip shelf' }, 'Grey'), ' items are shelf-stable. They’re used up too, but only fresh food that would otherwise spoil counts as savings.') : null);
 }
 
 // ---------- other Save-On items added to the order ----------
@@ -2825,18 +2855,48 @@ function orderSection() {
 }
 
 function renderSavings(main) {
-  const total = state.history.reduce((s, x) => s + x.saved, 0);
-  const spent = state.history.reduce((s, x) => s + x.cost, 0);
+  const H = state.history;
+  const sum = k => H.reduce((t, x) => t + (x[k] || 0), 0);
+  const total = sum('saved'), spent = sum('cost'), sale = sum('salePart'), fresh = sum('pantryPart'), shelf = sum('shelfPart');
   main.append(h('h2', {}, 'Your savings'),
     h('div', { class: 'stats' },
       h('div', { class: 'card' }, h('div', { class: 'stat' }, money(total)), h('div', { class: 'label' }, 'Saved so far')),
-      h('div', { class: 'card' }, h('div', { class: 'stat' }, String(state.history.length)), h('div', { class: 'label' }, 'Orders')),
-      h('div', { class: 'card' }, h('div', { class: 'stat' }, state.history.length ? money(total / state.history.length) : '$0'), h('div', { class: 'label' }, 'Per order'))));
-  if (!state.history.length) { main.append(h('p', { class: 'muted' }, 'Place your first order from the List tab to start the tally.')); return; }
-  main.append(h('p', { class: 'quiet' }, 'Spent ' + money(spent) + ' across ' + state.history.length + ' orders. Savings are compared with buying the same meals at regular prices without using what you had.'));
+      h('div', { class: 'card' }, h('div', { class: 'stat' }, String(H.length)), h('div', { class: 'label' }, 'Orders')),
+      h('div', { class: 'card' }, h('div', { class: 'stat' }, H.length ? money(total / H.length) : '$0'), h('div', { class: 'label' }, 'Per order'))));
+  // Where the money comes from: two parts that add up to the total, plus shelf-stable food shown for interest.
+  const split = (title, a, b, c, foot) => {
+    const t = a + b, pct = v => t > 0 ? Math.max(2, Math.round(v / t * 100)) : 0;
+    return h('div', { class: 'card save-split' }, h('h3', {}, title),
+      h('div', { class: 'split-bar' }, h('span', { class: 'sb-sale', style: 'width:' + pct(a) + '%' }), h('span', { class: 'sb-fresh', style: 'width:' + pct(b) + '%' })),
+      h('div', { class: 'split-row' }, h('span', { class: 'dot sb-sale' }), h('span', { class: 'grow' }, 'This week’s sales', h('div', { class: 'quiet' }, 'Buying what’s on sale at Save-On instead of regular price')), h('b', { class: 'num' }, money(a))),
+      h('div', { class: 'split-row' }, h('span', { class: 'dot sb-fresh' }), h('span', { class: 'grow' }, 'Fresh food you already had', h('div', { class: 'quiet' }, 'Produce, meat, dairy and bread used before it spoils, so you don’t buy it again')), h('b', { class: 'num' }, money(b))),
+      h('div', { class: 'split-row total' }, h('span', { class: 'grow' }, 'Total saved'), h('b', { class: 'num' }, money(t))),
+      c > 0.5 ? h('div', { class: 'split-row muted-row' }, h('span', { class: 'dot sb-shelf' }), h('span', { class: 'grow' }, 'Shelf-stable pantry food used', h('div', { class: 'quiet' }, 'Rice, pasta, cans, frozen and other food that keeps. Not counted as savings.')), h('span', { class: 'num quiet' }, money(c))) : null,
+      foot || null);
+  };
+  // This week's plan, before it's ordered
+  if (state.plan.length) {
+    const L = computeList();
+    const freshRows = L.rows.filter(r => r.fresh && r.pantrySave > 0.005).sort((a, b) => b.pantrySave - a.pantrySave);
+    const shelfRows = L.rows.filter(r => !r.fresh && r.fromPantry > 0);
+    main.append(split('This week’s plan', L.salePart, L.pantryPart, L.shelfPart,
+      h('div', {},
+        freshRows.length ? h('details', { class: 'split-items' }, h('summary', {}, 'Fresh food used from your kitchen (' + freshRows.length + ')'),
+          ...freshRows.map(r => h('div', { class: 'split-item' }, h('span', { class: 'grow' }, nameOfPid(r.p.id), h('span', { class: 'quiet' }, ' · ' + fmtQty(r.fromPantry, r.p.unit))), h('span', { class: 'num' }, money(r.pantrySave))))) : null,
+        shelfRows.length ? h('details', { class: 'split-items' }, h('summary', {}, 'Shelf-stable food used (' + shelfRows.length + ', not counted)'),
+          ...shelfRows.map(r => h('div', { class: 'split-item' }, h('span', { class: 'grow' }, nameOfPid(r.p.id), h('span', { class: 'quiet' }, ' · ' + fmtQty(r.fromPantry, r.p.unit))), h('span', { class: 'num quiet' }, money(r.pantrySave))))) : null)));
+  }
+  if (!H.length) { main.append(h('p', { class: 'muted' }, 'Place your first order from the List tab to start the tally.')); return; }
+  main.append(split('All orders', sale, fresh, shelf,
+    h('p', { class: 'quiet', style: 'margin:8px 0 0' }, 'Spent ' + money(spent) + ' across ' + H.length + (H.length === 1 ? ' order' : ' orders') + '. Savings compare each order with buying the same meals at regular prices without using the fresh food you had.')));
+  main.append(h('h2', {}, 'Order history'));
   const t = h('table', { class: 'list' });
-  for (const x of state.history.slice().reverse()) {
-    t.append(h('tr', {}, h('td', {}, x.date, h('div', { class: 'quiet' }, x.meals + ' meals' + (x.fulfil ? ' · ' + x.fulfil.split(' at ')[0].split(' to ')[0] : '') + (x.reused > 0.5 ? ' · ' + money(x.reused) + ' reused from skipped meals' : ''))), h('td', { class: 'num' }, money(x.cost)), h('td', { class: 'num pill-good' }, '+' + money(x.saved))));
+  for (const x of H.slice().reverse()) {
+    const parts = [x.salePart != null ? 'Sales ' + money(x.salePart) : null, x.pantryPart != null ? 'fresh food ' + money(x.pantryPart) : null].filter(Boolean).join(' · ');
+    t.append(h('tr', {}, h('td', {}, x.date,
+      h('div', { class: 'quiet' }, x.meals + ' meals' + (x.fulfil ? ' · ' + x.fulfil.split(' at ')[0].split(' to ')[0] : '') + (x.reused > 0.5 ? ' · ' + money(x.reused) + ' reused from skipped meals' : '')),
+      parts ? h('div', { class: 'quiet' }, parts) : null),
+      h('td', { class: 'num' }, money(x.cost)), h('td', { class: 'num pill-good' }, '+' + money(x.saved))));
   }
   main.append(t);
 }
