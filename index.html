@@ -1829,7 +1829,7 @@ function groceryFromCatalog(c, reason) {
 function addToGroceryList(g) {
   if (!g) return;
   const have = state.groceryList.find(x => x.sku === g.sku || (g.pid && x.pid === g.pid));
-  if (have) { if (g.reason === 'added') have.qty++; return; }
+  if (have) { if (have.skip) have.skip = false; else if (g.reason === 'added') have.qty++; return; }
   state.groceryList.push(g);
 }
 
@@ -2674,7 +2674,7 @@ function openWrap(after) {
 const REASON = { empty: 'Marked empty', 'ran out': 'Ran out while cooking', added: 'On your list' };
 function groceryButton() {
   const n = state.groceryList.length;
-  return h('button', { class: 'btn secondary', onclick: openGroceryList }, '🛒 Grocery list' + (n ? ' (' + n + ')' : ''));
+  return h('button', { class: 'btn secondary', onclick: () => openGroceryList() }, '🛒 Grocery list' + (n ? ' (' + n + ')' : ''));
 }
 // Search the Save-On catalogue. Each result has an Add button; the search stays open so several
 // items can be added in a row (the query is remembered across redraws by `key`).
@@ -2721,48 +2721,51 @@ function catalogSearch(onPick, placeholder, key = 'default', countOf = () => 0, 
   if (searchQuery[key]) setTimeout(() => { if (document.activeElement === document.body) { search.focus({ preventScroll: true }); } }, 0);
   return wrap;
 }
-function openGroceryList() {
+// One grocery-list pop-up, opened from the Pantry tab ('pantry') or while reviewing an order ('order').
+// Same rows either way: tick to include, quantity, price, and the bin (which unticks but keeps the item).
+function openGroceryList(mode = 'pantry') {
   const draw = () => {
-    const rows = state.groceryList.map(g => h('div', { class: 'row extra' },
-      h('div', { class: 'grow' }, g.name, h('div', {}, h('span', { class: 'tag' + (g.reason === 'added' ? '' : ' warn') }, REASON[g.reason] || 'On your list'))),
-      g.qty > 1 ? h('span', { class: 'quiet' }, '× ' + g.qty) : null,
-      h('button', { class: 'btn small secondary', title: 'Remove', onclick: () => { state.groceryList = state.groceryList.filter(x => x !== g); save(); draw(); } }, '✕')));
-    openSheet(h('h2', {}, '🛒 Grocery list'),
-      h('p', { class: 'quiet' }, 'Anything you mark empty, staples that run out while cooking, and anything you add here. They’re added to your next order automatically; untick any you don’t need on the List tab.'),
-      catalogSearch(c => { addToGroceryList(groceryFromCatalog(c, 'added')); save(); draw(); toast('Added ' + shortName(c[1]) + ' to your grocery list'); }, 'Add an item: coffee, paper towels, milk…', 'grocery', sku => { const g = state.groceryList.find(x => x.sku === sku); return g ? g.qty : 0; },
-        (c, v) => { const g = state.groceryList.find(x => x.sku === c[0]); if (!g) return; if (v < 1) state.groceryList = state.groceryList.filter(x => x !== g); else g.qty = v; save(); draw(); }),
-      ...(rows.length ? rows : [h('p', { class: 'muted' }, 'Your grocery list is empty.')]),
-      h('div', { class: 'row', style: 'margin-top:12px' }, h('button', { class: 'btn', onclick: () => { closeSheet(); render(); } }, 'Done')));
+    const L = state.plan.length ? computeList() : null;
+    const inMeals = new Set(L ? L.rows.filter(r => r.packs > 0).map(r => r.p.id) : []);
+    const items = state.groceryList, boxes = [];
+    const total = h('p', { class: 'savebar' });
+    const count = () => { total.textContent = fromList().length + ' of ' + items.length + ' items in ' + (mode === 'order' ? 'this' : 'your next') + ' order · ' + money(listTotal()); };
+    const rows = items.map(g => {
+      const cb = h('input', { type: 'checkbox', checked: !g.skip, onchange: e => { g.skip = !e.target.checked; save(); count(); } });
+      boxes.push([cb, g]);
+      return h('label', { class: 'card row check' }, cb,
+        h('div', { class: 'grow' }, h('b', {}, g.name),
+          h('div', {}, h('span', { class: 'tag' + (g.reason === 'added' ? '' : ' warn') }, REASON[g.reason] || 'On your list'),
+            g.pid && inMeals.has(g.pid) ? h('span', { class: 'tag lock' }, 'Also in this week’s meals') : null)),
+        h('div', { class: 'col' }, h('span', { class: 'num nowrap' }, money(g.qty * (g.sale ?? g.price))),
+          h('div', { class: 'row' }, qtyControl(g.qty, v => { if (v === 0) g.skip = true; else { g.qty = v; g.skip = false; } save(); draw(); }, 0),
+            delBtn(e => { e.preventDefault(); g.skip = true; save(); draw(); }, g.name))));
+    });
+    const setAll = on => { for (const [cb, g] of boxes) { cb.checked = on; g.skip = !on; } save(); count(); };
+    count();
+    const done = () => h('button', { class: 'btn', onclick: () => { closeSheet(); render(); } }, 'Done');
+    const unticked = items.filter(g => g.skip).length;
+    openSheet(h('h2', {}, mode === 'order' ? 'Grocery list in this order' : '🛒 Grocery list'),
+      h('p', { class: 'quiet' }, mode === 'order'
+        ? 'Everything ticked is added to this order. Untick anything you don’t need this time: it stays on your grocery list for the next order.'
+        : 'Anything you mark empty, staples that run out while cooking, and anything you add here. Everything ticked is added to your next order automatically. Untick anything you don’t need: it stays on your list.'),
+      h('div', { class: 'row', style: 'margin:12px 0' }, done()),
+      h('h3', {}, 'Add more to the list'),
+      catalogSearch(c => { addToGroceryList(groceryFromCatalog(c, 'added')); save(); draw(); toast('Added ' + shortName(c[1]) + ' to your grocery list'); }, 'Add an item: coffee, paper towels, milk…', 'grocery',
+        sku => { const g = items.find(x => x.sku === sku); return g && !g.skip ? g.qty : 0; },
+        (c, v) => { const g = items.find(x => x.sku === c[0]); if (!g) return; if (v < 1) g.skip = true; else { g.qty = v; g.skip = false; } save(); draw(); }),
+      ...(items.length ? [
+        h('div', { class: 'row', style: 'margin-top:12px' }, h('button', { class: 'btn small secondary', onclick: () => setAll(true) }, 'Select all'), h('button', { class: 'btn small secondary', onclick: () => setAll(false) }, 'Deselect all')),
+        ...rows, total,
+        unticked ? h('p', {}, h('button', { class: 'linkish', onclick: () => { state.groceryList = items.filter(g => !g.skip); save(); draw(); toast('Removed ' + unticked + (unticked === 1 ? ' item' : ' items') + ' from your grocery list'); } }, 'Remove the ' + unticked + ' unticked ' + (unticked === 1 ? 'item' : 'items') + ' from the list')) : null]
+        : [h('p', { class: 'muted' }, 'Your grocery list is empty.')]),
+      h('div', { class: 'row', style: 'margin-top:12px' }, done()));
   };
   draw();
 }
 const planSig = () => state.plan.map(m => m.rid).join(',');
 // Ask which grocery-list items to add to this order. Everything starts ticked.
-function openRestock() {
-  const L = computeList(), inMeals = new Set(L.rows.filter(r => r.packs > 0).map(r => r.p.id));
-  const boxes = [];
-  const total = h('p', { class: 'savebar' });
-  const count = () => { const inc = fromList(); total.textContent = inc.length + ' of ' + state.groceryList.length + ' items in this order · ' + money(listTotal()); };
-  const list = h('div', {}, ...state.groceryList.map(g => {
-    const cb = h('input', { type: 'checkbox', checked: !g.skip, onchange: e => { g.skip = !e.target.checked; save(); count(); } });
-    boxes.push([cb, g]);
-    return h('label', { class: 'card row check' }, cb,
-      h('div', { class: 'grow' }, h('b', {}, g.name),
-        h('div', {}, h('span', { class: 'tag' + (g.reason === 'added' ? '' : ' warn') }, REASON[g.reason] || 'On your list'),
-          g.pid && inMeals.has(g.pid) ? h('span', { class: 'tag lock' }, 'Also in this week’s meals') : null)),
-      h('div', { class: 'col' }, h('span', { class: 'num nowrap', id: 'gp-' + g.sku }, money(g.qty * (g.sale ?? g.price))),
-        h('div', { class: 'row' }, qtyControl(g.qty, v => { if (v === 0) g.skip = true; else { g.qty = v; g.skip = false; } save(); openRestock(); }, 0), delBtn(e => { e.preventDefault(); g.skip = true; save(); openRestock(); }, g.name))));
-  }));
-  const setAll = on => { for (const [cb, g] of boxes) { cb.checked = on; g.skip = !on; } save(); count(); };
-  count();
-  openSheet(h('h2', {}, 'Grocery list in this order'),
-    h('p', { class: 'quiet' }, 'Everything ticked is added to this order. Untick anything you don’t need this time: it stays on your grocery list for the next order.'),
-    h('div', { class: 'row', style: 'margin:12px 0' }, h('button', { class: 'btn', onclick: () => { closeSheet(); render(); } }, 'Done')),
-    h('div', { class: 'row' }, h('button', { class: 'btn small secondary', onclick: () => setAll(true) }, 'Select all'), h('button', { class: 'btn small secondary', onclick: () => setAll(false) }, 'Deselect all')),
-    list, total,
-    h('div', { class: 'row', style: 'margin-top:12px' }, h('button', { class: 'btn', onclick: () => { closeSheet(); render(); } }, 'Done'),
-      h('button', { class: 'btn secondary', onclick: () => { closeSheet(); openGroceryList(); } }, 'Add more to the list')));
-}
+function openRestock() { openGroceryList('order'); }
 
 // ---------- pickup or delivery ----------
 const STORE_ADDR = 'Save-On-Foods Brighton, 151 Gibson Bend, Saskatoon';
