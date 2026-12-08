@@ -2477,7 +2477,7 @@ function renderList(main) {
       h('label', { class: 'order-check' }, cb),
       h('div', { class: 'grow' }, h('div', { class: 'order-name' }, prodName), metaEl),
       h('div', { class: 'order-side' },
-        r.off ? null : qtyControl(r.packs, v => setAdj(r.p.id, v === 0 ? { off: true } : v === r.planPacks ? null : { packs: v }), 0),
+        qtyControl(r.off ? 0 : r.packs, v => setAdj(r.p.id, v === 0 ? { off: true } : v === r.planPacks ? null : { packs: v }), 0),
         h('div', { class: 'row order-sub' }, h('span', { class: 'num nowrap order-price' }, r.off ? '—' : money(r.packs * eff(r.p))),
           r.off ? null : delBtn(() => setAdj(r.p.id, { off: true }), r.p.name)))));
   }
@@ -2631,7 +2631,7 @@ function extrasSection() {
             h('button', { class: 'linkish', onclick: () => { state.extras = state.extras.filter(x => x !== e); save(); render(); } }, 'Clear'))
           : e.sale != null ? h('span', { class: 'sale-txt' }, 'On sale, reg. ' + money(e.price)) : '')),
       h('div', { class: 'order-side' },
-        e.off ? null : qtyControl(e.qty, v => { if (v === 0) { setOff(true); return; } e.qty = v; save(); render(); }, 0),
+        qtyControl(e.off ? 0 : e.qty, v => { if (v === 0) { if (!e.off) setOff(true); return; } e.qty = v; e.off = false; save(); render(); }, 0),
         h('div', { class: 'row order-sub' }, h('span', { class: 'num nowrap order-price' }, e.off ? '—' : money(e.qty * (e.sale ?? e.price))),
           e.off ? null : delBtn(() => setOff(true), e.name)))));
   }
@@ -2768,7 +2768,7 @@ function openGroceryList(mode = 'pantry') {
           h('div', {}, h('span', { class: 'tag' + (g.reason === 'added' ? '' : ' warn') }, REASON[g.reason] || 'On your list'),
             g.pid && inMeals.has(g.pid) ? h('span', { class: 'tag lock' }, 'Also in this week’s meals') : null)),
         h('div', { class: 'col' }, h('span', { class: 'num nowrap' }, money(g.qty * (g.sale ?? g.price))),
-          h('div', { class: 'row' }, qtyControl(g.qty, v => { if (v === 0) g.skip = true; else { g.qty = v; g.skip = false; } save(); draw(); }, 0),
+          h('div', { class: 'row' }, qtyControl(g.skip ? 0 : g.qty, v => { if (v === 0) g.skip = true; else { g.qty = v; g.skip = false; } save(); draw(); }, 0),
             delBtn(e => { e.preventDefault(); g.skip = true; save(); draw(); }, g.name))));
     });
     const setAll = on => { for (const [cb, g] of boxes) { cb.checked = on; g.skip = !on; } save(); count(); };
