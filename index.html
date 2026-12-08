@@ -2050,6 +2050,7 @@ function getSample() {
   }
   return samplePromise;
 }
+const MAX_SCAN_PHOTOS = 10;
 async function scanPhotos(files) {
   const sample = await getSample();
   if (!sample) return { error: 'AI scan works in the hosted demo only. Add items by hand, or load the sample fridge.' };
@@ -2062,11 +2063,18 @@ async function scanPhotos(files) {
     'Be conservative: if unsure of the amount, estimate low.\n\nProducts:\n' + catalogue +
     '\n\nAnswer with JSON only: {"items":[{"id":"<product id>","qty":<number>,"note":"<what you saw, max 6 words>"}]}';
   try {
-    const out = await sample.json(prompt, { images: files.slice(0, 4), modelTier: 'default' });
-    const items = (out && Array.isArray(out.items) ? out.items : [])
-      .filter(i => PMAP[i.id] && Number(i.qty) > 0)
-      .map(i => ({ pid: i.id, qty: Number(i.qty), note: String(i.note || '').slice(0, 60), keep: true }));
-    return { items };
+    // Up to MAX_SCAN_PHOTOS photos. If the AI takes fewer images per request, send them in batches.
+    const per = Math.max(1, Math.min(MAX_SCAN_PHOTOS, typeof limits.images === 'number' ? limits.images : MAX_SCAN_PHOTOS));
+    const pics = files.slice(0, MAX_SCAN_PHOTOS), found = {};
+    for (let i = 0; i < pics.length; i += per) {
+      const out = await sample.json(prompt, { images: pics.slice(i, i + per), modelTier: 'default' });
+      for (const it of (out && Array.isArray(out.items) ? out.items : [])) {
+        if (!PMAP[it.id] || !(Number(it.qty) > 0)) continue;
+        const prev = found[it.id]; // the same item can show up in two batches: keep the larger estimate, don't double it
+        if (!prev || Number(it.qty) > prev.qty) found[it.id] = { pid: it.id, qty: Number(it.qty), note: String(it.note || '').slice(0, 60), keep: true };
+      }
+    }
+    return { items: Object.values(found) };
   } catch (e) {
     if (e && e.code === 'not_granted') return { error: 'AI access was not granted, so add items by hand.' };
     if (e && e.code === 'rate_limited') return { error: 'The AI is busy. Try again in a minute.' };
@@ -2186,7 +2194,7 @@ function renderPantry(main) {
   const adders = [
     h('div', { class: 'card' },
       h('h3', {}, '📷 Scan your fridge and pantry'),
-      h('p', { class: 'quiet' }, 'Take up to 4 photos. You confirm everything before it’s added.'),
+      h('p', { class: 'quiet' }, 'Take up to 10 photos. You confirm everything before it’s added.'),
       h('input', { type: 'file', accept: 'image/*', capture: 'environment', multiple: true, id: 'scanInput', class: 'hidden', onchange: onScanFiles }),
       h('div', { class: 'row wrap' },
         h('button', { class: 'btn', onclick: () => document.getElementById('scanInput').click() }, 'Take or choose photos'),
@@ -2364,9 +2372,11 @@ function addForm() {
     } }, 'Add to pantry'));
 }
 async function onScanFiles(ev) {
-  const files = Array.from(ev.target.files || []);
-  if (!files.length) return;
-  const panel = openSheet(h('h2', {}, 'Scanning…'), h('p', { class: 'muted' }, 'Looking at ' + files.length + ' photo(s). This takes a few seconds.'));
+  const all = Array.from(ev.target.files || []);
+  if (!all.length) return;
+  const files = all.slice(0, MAX_SCAN_PHOTOS);
+  const panel = openSheet(h('h2', {}, 'Scanning…'), h('p', { class: 'muted' }, 'Looking at ' + files.length + (files.length === 1 ? ' photo' : ' photos') + '. This takes a few seconds.'),
+    all.length > MAX_SCAN_PHOTOS ? h('p', { class: 'quiet' }, 'You picked ' + all.length + ' photos, so P2P is using the first ' + MAX_SCAN_PHOTOS + '.') : null);
   const res = await scanPhotos(files);
   panel.replaceChildren();
   if (res.error) { panel.append(h('h2', {}, 'Scan'), h('p', {}, res.error), h('button', { class: 'btn', onclick: closeSheet }, 'OK')); return; }
