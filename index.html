@@ -2044,7 +2044,7 @@ function computeList() {
     pantryUsedValue += fromPantry * p.price / p.size;
     const fresh = isFresh(pid), pantrySave = (packsNoPantry - planPacks) * eff(p); // packs you don't have to buy
     if (fresh) freshPart += pantrySave; else shelfPart += pantrySave;
-    rows.push({ p, need, fromPantry, toBuy, packs, planPacks, off, changed: !!adj, leftover: packs * p.size - toBuy, onSale: p.sale != null && p.sale < p.price, fresh, pantrySave });
+    rows.push({ p, need, fromPantry, toBuy, packs, planPacks, off, was: adj && adj.was, changed: !!adj, leftover: packs * p.size - toBuy, onSale: p.sale != null && p.sale < p.price, fresh, pantrySave });
   }
   rows.sort((a, b) => a.p.aisle.localeCompare(b.p.aisle) || a.p.name.localeCompare(b.p.name));
   // Value of pantry food used by meals carried over from last week (counted first, as they were bought for them).
@@ -2460,7 +2460,11 @@ function renderList(main) {
   const setAdj = (pid, v) => { const it = listAdj(); if (v == null) delete it[pid]; else it[pid] = v; save(); render(); };
   for (const r of L.rows.filter(r => r.planPacks > 0 || r.changed)) {
     if (r.p.aisle !== aisle) { aisle = r.p.aisle; t.append(h('div', { class: 'aisle' }, aisle)); }
-    const cb = h('input', { type: 'checkbox', checked: !r.off, 'aria-label': 'Include in order', onchange: e => setAdj(r.p.id, e.target.checked ? null : { off: true }) });
+    // Unticking remembers the amount; ticking again (or Add back) puts that amount back.
+    const offAdj = () => ({ off: true, was: r.packs });
+    const offAdjKeep = () => ({ off: true, was: r.was });
+    const backAdj = () => r.was != null && r.was > 0 && r.was !== r.planPacks ? { packs: r.was } : null;
+    const cb = h('input', { type: 'checkbox', checked: !r.off, 'aria-label': 'Include in order', onchange: e => setAdj(r.p.id, e.target.checked ? backAdj() : offAdj()) });
     const tag = r.p.chosen ? 'Your pick' : r.p.brandPick === 'name' ? 'Name brand' : r.p.brandPick === 'store' ? 'Store brand' : r.p.premium ? '⭐ Premium' : '';
     const [brandName, prodName] = splitName(r.p.name);
     const meta = [
@@ -2470,16 +2474,16 @@ function renderList(main) {
       r.fromPantry > 0 && !r.off ? h('span', {}, 'using ' + fmtQty(r.fromPantry, r.p.unit) + ' you have') : null,
       !r.off && r.packs !== r.planPacks ? h('span', {}, 'meals need ' + r.planPacks + ' · ', h('button', { class: 'linkish', onclick: () => setAdj(r.p.id, null) }, 'reset')) : null,
       CATALOG && !r.off ? h('button', { class: 'linkish', onclick: () => openBrands(r.p.id) }, 'Other brands') : null,
-      r.off ? h('span', {}, 'Not in this order · meals need ' + r.planPacks + ' · ', h('button', { class: 'linkish', onclick: () => setAdj(r.p.id, null) }, 'Add back')) : null,
+      r.off ? h('span', {}, 'Not in this order · meals need ' + r.planPacks + ' · ', h('button', { class: 'linkish', onclick: () => setAdj(r.p.id, backAdj()) }, 'Add back')) : null,
     ].filter(Boolean);
     const metaEl = h('div', { class: 'order-meta' }); meta.forEach((m, i) => { if (i) metaEl.append(' · '); metaEl.append(m); });
     t.append(h('div', { class: 'order-row compact' + (r.off ? ' off' : '') },
       h('label', { class: 'order-check' }, cb),
       h('div', { class: 'grow' }, h('div', { class: 'order-name' }, prodName), metaEl),
       h('div', { class: 'order-side' },
-        qtyControl(r.off ? 0 : r.packs, v => setAdj(r.p.id, v === 0 ? { off: true } : v === r.planPacks ? null : { packs: v }), 0),
+        qtyControl(r.off ? 0 : r.packs, v => setAdj(r.p.id, v === 0 ? (r.off ? offAdjKeep() : offAdj()) : v === r.planPacks ? null : { packs: v }), 0),
         h('div', { class: 'row order-sub' }, h('span', { class: 'num nowrap order-price' }, r.off ? '—' : money(r.packs * eff(r.p))),
-          r.off ? null : delBtn(() => setAdj(r.p.id, { off: true }), r.p.name)))));
+          r.off ? null : delBtn(() => setAdj(r.p.id, offAdj()), r.p.name)))));
   }
   main.append(t);
   main.append(orderSection());
@@ -2598,7 +2602,7 @@ function setOrderCount(c, v) {
   for (const g of fromList().filter(g => g.sku === c[0])) { if (delta >= 0) break; const take = Math.min(g.qty, -delta); if (take >= g.qty) g.skip = true; else g.qty -= take; delta += take; }
   if (delta < 0) for (const r of computeList().rows.filter(r => r.p.sku === c[0] && r.packs > 0)) {
     if (delta >= 0) break; const nv = Math.max(0, r.packs + delta); delta += r.packs - nv;
-    listAdj()[r.p.id] = nv === 0 ? { off: true } : nv === r.planPacks ? undefined : { packs: nv };
+    listAdj()[r.p.id] = nv === 0 ? { off: true, was: r.packs } : nv === r.planPacks ? undefined : { packs: nv };
     if (!listAdj()[r.p.id]) delete listAdj()[r.p.id];
   }
   save(); render();
