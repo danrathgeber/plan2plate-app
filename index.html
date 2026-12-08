@@ -185,6 +185,8 @@ label.check input[type=checkbox] { width: 22px; height: 22px; accent-color: var(
 .lockbtn { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; }
 .lockbtn .lockico { display: inline-flex; line-height: 0; }
 .lockbtn.on { background: var(--accent, #A8501A); color: #fff; border-color: transparent; }
+.chip.removable { display: inline-flex; align-items: center; gap: 6px; }
+.chip.removable button { background: none; border: 0; color: inherit; font-size: 14px; padding: 0 2px; cursor: pointer; }
 
 </style>
 </head>
@@ -1394,7 +1396,7 @@ const DEFAULT_STATE = {
   household: {
     people: { breakfast: 4, lunch: 2, supper: 4 },
     counts: { breakfast: 2, lunch: 4, supper: 5 },
-    allergens: [], diets: [], goals: ['quick'], maxTime: 40, reuse: 60, quality: 40, brands: 'store',
+    allergens: [], diets: [], goals: ['quick'], customAllergies: [], avoid: [], maxTime: 40, reuse: 60, quality: 40, brands: 'store',
   },
   pantry: [],
   plan: [],
@@ -1429,7 +1431,7 @@ function load() {
   return structuredClone(DEFAULT_STATE);
 }
 function save() {
-  prodCache = {};
+  prodCache = {}; for (const k in hasCache) delete hasCache[k];
   try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) { /* in-memory only */ }
 }
 
@@ -1561,6 +1563,8 @@ function blockReason(r) {
     if (tags.has(a)) return 'Contains ' + a;
     if (may.has(a)) return 'May contain ' + a;
   }
+  for (const term of hh.customAllergies || []) if (recipeHas(r, term, true)) return 'Contains ' + term;
+  for (const term of hh.avoid || []) if (recipeHas(r, term, false)) return 'You avoid ' + term;
   const d = new Set(hh.diets);
   if ((d.has('vegetarian') || d.has('vegan')) && (tags.has('meat') || tags.has('fish') || tags.has('shellfish'))) return 'Not vegetarian';
   if (d.has('vegan') && (tags.has('dairy') || tags.has('egg') || tags.has('honey'))) return 'Not vegan';
@@ -1571,6 +1575,25 @@ function blockReason(r) {
   return null;
 }
 const allowed = r => !blockReason(r);
+// Does a recipe use a food the household named? Matches the recipe name, the ingredient and the product
+// being bought (brand names included for allergies). "Mushrooms" also matches "mushroom".
+const termCache = {};
+function termRe(term) {
+  if (termCache[term]) return termCache[term];
+  const t = term.toLowerCase().trim().replace(/[^a-z0-9\s'-]/g, '');
+  const stem = t.replace(/(ies)$/, 'y').replace(/(oes|ses|xes|ches|shes)$/, m => m.slice(0, -2)).replace(/s$/, '');
+  const base = stem.replace(/y$/, '(y|ies)');
+  return (termCache[term] = new RegExp('\\b' + base.replace(/\s+/g, '\\s+') + '(s|es)?\\b', 'i'));
+}
+const hasCache = {};
+function recipeHas(r, term, strict) {
+  const key = r.id + '|' + term + '|' + strict;
+  if (key in hasCache) return hasCache[key];
+  const re = termRe(term);
+  let hit = re.test(r.name);
+  for (const [pid] of r.ing) { if (hit) break; hit = re.test(nameOfPid(pid)) || re.test(PMAP[pid].name) || (strict && re.test(prod(pid).name)); }
+  return (hasCache[key] = hit);
+}
 
 // ---------- pantry ----------
 function pantryTotals() {
@@ -1712,6 +1735,35 @@ function tooSimilar(r, chosen) {
   return false;
 }
 
+// ---------- recipe variants ----------
+// Many recipes are small variations of one dish (perogy skillet with onion / with carrots / with bacon).
+// All are kept so allergies and diets still have options, but only the best-fitting one of each shows up.
+const ACCENT = new Set(['bacon', 'pepperoni', 'feta', 'cheddar', 'parmesan', 'mozzarella', 'sourcream', 'creamcheese', 'hummus']);
+// Mains that make the same meal when swapped for each other.
+const MAIN_CLASS = { chickenthigh: 'chicken', drumsticks: 'chicken', blackbeans: 'beans', kidneybeans: 'beans', pinto: 'beans', whitebeans: 'beans', chickpeas: 'beans', lentils: 'beans', groundturkey: 'groundmeat', beef: 'groundmeat', groundpork: 'groundmeat', groundchicken: 'groundmeat' };
+const variantKey = r => familyOf(r) + '|' + (photoKey(r) || kindOf(r)) + '|' + (MAIN_CLASS[mainOf(r)] || mainOf(r));
+function isVariant(a, b) {
+  if (!a || !b || a.type !== b.type) return false;
+  if (a.id === b.id || variantKey(a) === variantKey(b)) return true;
+  const ra = mainOf(a), rb = mainOf(b), ma = MAIN_CLASS[ra] || ra, mb = MAIN_CLASS[rb] || rb;
+  const minor = m => ACCENT.has(m) || !PROTEINS.has(m); // bacon on a perogy skillet, or no real protein at all
+  if (ma !== mb && !minor(ra) && !minor(rb)) return false; // chicken vs beef is a different meal
+  if (familyOf(a) === familyOf(b) && (photoKey(a) || kindOf(a)) === (photoKey(b) || kindOf(b))) return true; // same dish
+  const wa = wordsOf(a), wb = wordsOf(b); let both = 0; for (const w of wa) if (wb.has(w)) both++;
+  return both / (wa.size + wb.size - both) >= 0.5; // names mostly the same ("Red lentil soup" / "Red lentil and carrot soup")
+}
+// Keep the first (best-ranked) recipe of each variant group. Works on recipes or on {r} items.
+function oneOfEach(list) {
+  const byFam = new Map(), out = [];
+  for (const x of list) {
+    const r = x.r || x, f = r.type;
+    const reps = byFam.get(f) || [];
+    if (reps.some(c => isVariant(r, c))) continue;
+    reps.push(r); byFam.set(f, reps); out.push(x);
+  }
+  return out;
+}
+
 function buildPlan(opts = {}) {
   const hh = state.household;
   // Regenerate: new random mix, and don't bring back the meals being replaced.
@@ -1723,6 +1775,7 @@ function buildPlan(opts = {}) {
   // Skipped meals brought forward from the last order: they use food already in the pantry.
   for (const rid of state.carry || []) if (RMAP[rid] && !keep.some(m => m.rid === rid)) keep.push({ rid, type: RMAP[rid].type, locked: true, carried: true, id: Math.random().toString(36).slice(2) });
   state.carry = [];
+  const avoidR = [...avoid].map(id => RMAP[id]).filter(Boolean); // and no near-copies of them
   const remaining = availableTotals();
   const soon = soonIds();
   const usedPids = new Set();
@@ -1736,7 +1789,7 @@ function buildPlan(opts = {}) {
     const used = new Set(plan.filter(m => m.type === type).map(m => m.rid));
     while (need > 0 && pool.length) {
       const chosen = plan.map(m => RMAP[m.rid]);
-      let fresh = pool.filter(r => !used.has(r.id) && !avoid.has(r.id) && !tooSimilar(r, chosen));
+      let fresh = pool.filter(r => !used.has(r.id) && !avoid.has(r.id) && !avoidR.some(a => isVariant(r, a)) && !tooSimilar(r, chosen));
       if (!fresh.length) fresh = pool.filter(r => !used.has(r.id) && !tooSimilar(r, chosen));
       if (!fresh.length) fresh = pool.filter(r => !used.has(r.id));
       if (!fresh.length) fresh = pool; // allow repeats only when the pool is tiny
@@ -2483,8 +2536,12 @@ function renderSetup(main) {
         h('div', { class: 'row wrap', style: 'gap:16px;margin-top:4px' },
           h('div', { class: 'row' }, h('span', { class: 'quiet' }, 'Meals'), counter(hh.counts, type, 0, 7)),
           h('div', { class: 'row' }, h('span', { class: 'quiet' }, 'People'), counter(hh.people, type, 1, 10)))))),
-    h('div', { class: 'card' }, h('h3', {}, 'Allergies'), h('p', { class: 'quiet' }, 'Strict rule: any recipe with this allergen, or a “may contain” warning, is never suggested. Always check labels.'), chips(ALLERGENS, hh.allergens)),
-    h('div', { class: 'card' }, h('h3', {}, 'Diet'), chips(DIETS, hh.diets)),
+    h('div', { class: 'card' }, h('h3', {}, 'Allergies'), h('p', { class: 'quiet' }, 'Strict rule: any recipe with this allergen, or a “may contain” warning, is never suggested. Always check labels.'), chips(ALLERGENS, hh.allergens),
+      h('div', { style: 'margin-top:12px' }, h('b', {}, 'Other allergies')),
+      termEditor('customAllergies', 'Add an allergy: kiwi, coconut, mango…', 'Any recipe with it is never suggested.')),
+    h('div', { class: 'card' }, h('h3', {}, 'Diet'), chips(DIETS, hh.diets),
+      h('div', { style: 'margin-top:12px' }, h('b', {}, 'Foods you don’t eat')),
+      termEditor('avoid', 'Add a food: mushrooms, olives, cilantro…', 'Meals with these are left out of plans, swaps and searches.')),
     h('div', { class: 'card' }, h('h3', {}, 'Meal goals'), chips(GOALS, hh.goals)),
     h('div', { class: 'card' },
       h('label', { class: 'field' }, 'Most minutes for lunch and supper',
@@ -2514,6 +2571,33 @@ function renderSetup(main) {
     typeof PHOTO_CREDITS !== 'undefined' ? h('p', {}, h('button', { class: 'linkish', onclick: openCredits }, 'Photo credits')) : '',
     h('h2', {}, 'Reset'),
     h('button', { class: 'btn small secondary', onclick: () => confirmSheet('Erase everything in this prototype?', () => { state = structuredClone(DEFAULT_STATE); setLogo(''); save(); tab = 'setup'; render(); }) }, 'Start over'));
+}
+
+// A list of foods the household names: type, pick a suggestion (or press Enter), remove with ✕.
+function termEditor(key, placeholder, note) {
+  const hh = state.household; hh[key] = hh[key] || [];
+  const names = [...new Set(PRODUCTS.map(p => nameOfPid(p.id)))].sort();
+  const sugg = h('div', { class: 'results' });
+  const add = v => {
+    v = v.trim().replace(/\s+/g, ' '); if (!v) return;
+    if (!hh[key].some(x => x.toLowerCase() === v.toLowerCase())) hh[key].push(v);
+    for (const k in hasCache) delete hasCache[k];
+    save(); render(); setTimeout(() => document.getElementById('term-' + key)?.scrollIntoView({ block: 'center' }), 0);
+    const n = RECIPES.filter(r => recipeHas(r, v, key === 'customAllergies')).length;
+    toast(n ? n.toLocaleString() + ' recipes with ' + v.toLowerCase() + ' are now left out' : 'No current recipes use ' + v.toLowerCase());
+  };
+  const input = h('input', { type: 'search', class: 'search', placeholder, id: 'term-' + key,
+    onkeydown: e => { if (e.key === 'Enter') { e.preventDefault(); add(input.value); } },
+    oninput: () => {
+      const q = input.value.trim().toLowerCase();
+      if (q.length < 2) { sugg.replaceChildren(); return; }
+      const hits = names.filter(n => n.toLowerCase().includes(q)).slice(0, 6);
+      sugg.replaceChildren(h('button', { class: 'result', onclick: () => add(input.value) }, h('span', {}, 'Add “' + input.value.trim() + '”'), h('span', { class: 'quiet' }, 'every kind')),
+        ...hits.filter(n => n.toLowerCase() !== q).map(n => h('button', { class: 'result', onclick: () => add(n) }, h('span', {}, n), h('span', { class: 'quiet' }, 'just this'))));
+    } });
+  return h('div', {}, h('div', { class: 'row wrap' }, ...hh[key].map(t => h('span', { class: 'chip on removable' }, t,
+      h('button', { 'aria-label': 'Remove ' + t, onclick: () => { hh[key] = hh[key].filter(x => x !== t); for (const k in hasCache) delete hasCache[k]; save(); render(); } }, '✕')))),
+    input, sugg, h('p', { class: 'quiet' }, note));
 }
 
 // ---------- sheets ----------
@@ -2570,10 +2654,11 @@ function recipeChooser(type, excludeId, onPick) {
   const search = h('input', { type: 'search', placeholder: 'Search recipes: chicken, tacos, curry…', class: 'search',
     oninput: e => { q = e.target.value.trim().toLowerCase(); shown = 25; draw(); } });
   const others = state.plan.filter(m => m.rid !== excludeId).map(m => RMAP[m.rid]).filter(Boolean);
-  const ranked = alternatives(type, excludeId).filter(({ r }) => !tooSimilar(r, others)); // nothing that repeats the week
+  const cur = RMAP[excludeId];
+  const ranked = alternatives(type, excludeId).filter(({ r }) => !tooSimilar(r, others) && !isVariant(r, cur)); // nothing that repeats the week or the meal being swapped
   const draw = () => {
     const words = q.split(/\s+/).filter(Boolean);
-    const all = words.length ? ranked.filter(({ r }) => { const n = r.name.toLowerCase(); return words.every(w => n.includes(w)); }) : ranked;
+    const all = oneOfEach(words.length ? ranked.filter(({ r }) => { const n = r.name.toLowerCase(); return words.every(w => n.includes(w)); }) : ranked);
     body.replaceChildren(...[
       h('p', { class: 'quiet' }, all.length + ' ' + (q ? 'matches' : 'options') + '. Best fit first: on sale, uses what you have, fits your sliders.'),
       ...all.slice(0, shown).map(({ r, sc }) => altCard(r, sc, () => onPick(r))),
@@ -2597,7 +2682,7 @@ function openPicker() {
     const match = r => words.every(w => r.name.toLowerCase().includes(w));
     const blocked = RECIPES.filter(r => r.type === type && !allowed(r)).length;
     if (!ranked[type]) { const others = state.plan.map(m => RMAP[m.rid]).filter(Boolean); ranked[type] = alternatives(type, null).filter(({ r }) => !tooSimilar(r, others)); }
-    const all = ranked[type].filter(({ r }) => match(r));
+    const all = oneOfEach(ranked[type].filter(({ r }) => match(r)));
     body.replaceChildren(...[
       h('div', { class: 'row wrap' }, ...TYPES.map(([t, l]) => h('button', { class: 'chip' + (type === t ? ' on' : ''), onclick: () => { type = t; shown = 30; draw(); } }, l))),
       h('p', { class: 'quiet' }, all.length + ' recipes fit your settings' + (q ? ' and search' : '') + '. Best value first.'),
