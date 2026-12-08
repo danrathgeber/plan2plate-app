@@ -1400,7 +1400,7 @@ const DEFAULT_STATE = {
   restockAsked: '',
   carry: [],
   brand: { on: false, name: '', primary: '#1F3B2D', accent: '#A8501A' },
-  dataVersion: 2,
+  dataVersion: 3,
 };
 
 // ---------- storage ----------
@@ -1411,7 +1411,7 @@ function load() {
     if (raw) {
       const st = Object.assign(structuredClone(DEFAULT_STATE), JSON.parse(raw));
       // Data version 2 switched to real Save-On prices: old hand edits of sample prices no longer apply.
-      if (st.dataVersion !== 2) { st.priceEdits = {}; st.dataVersion = 2; }
+      if (st.dataVersion !== 3) { st.priceEdits = {}; st.dataVersion = 3; } // prices now come only from the weekly update
       return st;
     }
   } catch (e) { /* storage unavailable: keep in memory */ }
@@ -2422,8 +2422,7 @@ function renderSetup(main) {
     h('button', { class: 'btn', onclick: () => { state.setupDone = true; buildPlan(); save(); tab = 'plan'; render(); } }, state.setupDone ? 'Save and rebuild plan' : 'Save and build my first plan'),
     brandCard(),
     h('h2', {}, 'Prices'),
-    h('p', { class: 'quiet' }, 'Prices are Save-On-Foods Brighton (Saskatoon) prices from ' + PRICE_DATE + '. Sales change weekly, so update any item when it changes.'),
-    h('button', { class: 'btn secondary', onclick: openPrices }, 'Edit prices'),
+    h('p', { class: 'quiet' }, 'Save-On-Foods Brighton (Saskatoon) prices from ' + PRICE_DATE + '. Prices and sales update automatically every Thursday morning when the new flyer starts.'),
     typeof PHOTO_CREDITS !== 'undefined' ? h('p', {}, h('button', { class: 'linkish', onclick: openCredits }, 'Photo credits')) : '',
     h('h2', {}, 'Reset'),
     h('button', { class: 'btn small secondary', onclick: () => confirmSheet('Erase everything in this prototype?', () => { state = structuredClone(DEFAULT_STATE); setLogo(''); save(); tab = 'setup'; render(); }) }, 'Start over'));
@@ -2524,30 +2523,6 @@ function openPicker() {
   draw();
   openSheet(h('h2', {}, 'Add a meal'), search, body);
 }
-function openPrices() {
-  const rows = PRODUCTS.slice().sort((a, b) => a.aisle.localeCompare(b.aisle) || a.name.localeCompare(b.name)).map(base => {
-    const p = prod(base.id);
-    const reg = h('input', { type: 'number', step: '0.01', min: '0', value: p.price.toFixed(2), style: 'width:80px;padding:6px;border:1px solid var(--line);border-radius:8px' });
-    const sale = h('input', { type: 'number', step: '0.01', min: '0', value: p.sale != null ? p.sale.toFixed(2) : '', placeholder: '—', style: 'width:80px;padding:6px;border:1px solid var(--line);border-radius:8px' });
-    return { base, reg, sale, el: h('tr', {}, h('td', {}, base.name, state.priceEdits[base.id] ? h('div', { class: 'quiet' }, 'Updated ' + state.priceEdits[base.id].date) : null), h('td', {}, reg), h('td', {}, sale)) };
-  });
-  openSheet(h('h2', {}, 'Edit prices'),
-    h('p', { class: 'quiet' }, 'Regular price and this week’s sale price (leave sale blank if none).'),
-    h('table', { class: 'list' }, h('tr', {}, h('td', {}, h('b', {}, 'Item')), h('td', {}, h('b', {}, 'Regular')), h('td', {}, h('b', {}, 'Sale'))), ...rows.map(r => r.el)),
-    h('div', { class: 'row', style: 'margin-top:12px' },
-      h('button', { class: 'btn', onclick: () => {
-        for (const r of rows) {
-          const price = Number(r.reg.value), saleV = r.sale.value === '' ? null : Number(r.sale.value);
-          if (!(price > 0)) continue;
-          const b = r.base;
-          if (price !== b.price || saleV !== b.sale) state.priceEdits[b.id] = { price, sale: saleV, date: (state.priceEdits[b.id] && price === state.priceEdits[b.id].price && saleV === state.priceEdits[b.id].sale) ? state.priceEdits[b.id].date : today() };
-          else delete state.priceEdits[b.id];
-        }
-        save(); closeSheet(); render(); toast('Prices saved');
-      } }, 'Save prices'),
-      h('button', { class: 'btn secondary', onclick: () => { state.priceEdits = {}; save(); closeSheet(); render(); toast('Back to Save-On prices from ' + PRICE_DATE); } }, 'Reset to pulled prices')));
-}
-
 function qualityNote(v) {
   if (v <= 20) return 'Cheapest meals per serving: more beans, ground meat, pasta and pantry staples.';
   if (v < 50) return 'Good value, with some fresh fish and premium cuts when they fit.';
