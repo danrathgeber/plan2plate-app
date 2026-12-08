@@ -1437,6 +1437,8 @@ function save() {
 
 // ---------- helpers ----------
 const PMAP = Object.fromEntries(PRODUCTS.map(p => [p.id, p]));
+// Tidy generated names: "cheddar cheddar frittata" → "cheddar frittata".
+for (const r of RECIPES) r.name = r.name.replace(/\b([a-z-]+)\s+\1\b/gi, '$1');
 const RMAP = Object.fromEntries(RECIPES.map(r => [r.id, r]));
 // The product used for an ingredient: the shopper's own brand choice, else the premium
 // option when the quality slider is high, else the best-value default. Cached until the next save.
@@ -1748,7 +1750,8 @@ function isVariant(a, b) {
   const ra = mainOf(a), rb = mainOf(b), ma = MAIN_CLASS[ra] || ra, mb = MAIN_CLASS[rb] || rb;
   const minor = m => ACCENT.has(m) || !PROTEINS.has(m); // bacon on a perogy skillet, or no real protein at all
   if (ma !== mb && !minor(ra) && !minor(rb)) return false; // chicken vs beef is a different meal
-  if (familyOf(a) === familyOf(b) && (photoKey(a) || kindOf(a)) === (photoKey(b) || kindOf(b))) return true; // same dish
+  const da = photoKey(a) || kindOf(a), db = photoKey(b) || kindOf(b);
+  if (da === db && (familyOf(a) === familyOf(b) || (ma === mb && !/^default/.test(da)))) return true; // same dish (breakfast wraps are breakfast wraps)
   const wa = wordsOf(a), wb = wordsOf(b); let both = 0; for (const w of wa) if (wb.has(w)) both++;
   return both / (wa.size + wb.size - both) >= 0.5; // names mostly the same ("Red lentil soup" / "Red lentil and carrot soup")
 }
