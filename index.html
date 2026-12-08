@@ -491,6 +491,31 @@ header.top.branded .week { grid-area: week; justify-self: end; text-align: right
 .order-status h3 { margin: 0 0 4px; }
 nav.tabs button span { white-space: nowrap; }
 @media (max-width: 420px) { nav.tabs button { font-size: 10.5px; } nav.tabs button svg { width: 22px; height: 22px; } }
+/* in-store list */
+.store-top { position: sticky; top: 52px; z-index: 2; background: var(--paper, #FAF8F4); padding: 6px 0 10px; }
+.store-prog { font-weight: 700; font-size: 15px; }
+.store-bar { height: 8px; border-radius: 6px; background: #E6ECE7; overflow: hidden; margin-top: 6px; }
+.store-bar span { display: block; height: 100%; width: 0; background: var(--brand, #27BD5C); transition: width .2s; }
+.store-sec { margin: 14px 0 4px; }
+.store-sec-h { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.store-sec-h b { font-size: 16px; flex: 1; }
+.store-step { flex: none; width: 24px; height: 24px; border-radius: 50%; background: var(--brand-dark, #178A42); color: #fff; font-size: 12px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
+.store-item { display: flex; align-items: center; gap: 10px; padding: 10px 12px; background: #fff; border: 1px solid var(--line, #E2E8E3); border-radius: 12px; margin: 6px 0; cursor: pointer; }
+.store-item input { width: 22px; height: 22px; flex: none; accent-color: var(--brand-dark, #178A42); }
+.store-item .si-name { font-weight: 600; }
+.store-item .si-brand { font-size: 13px; }
+.store-item .si-qty { font-weight: 700; white-space: nowrap; }
+.store-item .si-price { min-width: 56px; text-align: right; }
+.store-item.got { background: #F1F6F2; }
+.store-item.got .si-name, .store-item.got .si-qty, .store-item.got .si-price { text-decoration: line-through; color: #8A958D; }
+.store-done { margin-top: 18px; }
+.route-list { display: flex; flex-direction: column; gap: 6px; }
+.route-row { display: flex; align-items: center; gap: 10px; background: #fff; border: 1px solid var(--line, #E2E8E3); border-radius: 12px; padding: 8px 10px; }
+.route-btn { width: 38px; height: 38px; border-radius: 10px; border: 1px solid var(--line, #D9E1DB); background: #fff; font-size: 18px; cursor: pointer; }
+.route-btn:disabled { opacity: .35; cursor: default; }
+.sub-txt { color: #4E6A58; font-style: italic; }
+.sub-note { background: #EEF7F1; border-radius: 10px; padding: 8px 10px; color: #2E5A3E; }
+.store-item .si-brand { display: block; font-size: 12.5px; margin-top: 1px; }
 
 </style>
 </head>
@@ -2765,7 +2790,7 @@ function renderList(main) {
       r.have ? h('span', { class: 'have-txt' }, 'Moved to your pantry · ', h('button', { class: 'linkish', onclick: () => setAdj(r.p.id, backAdj()) }, 'Add back to order'))
         : r.off ? h('span', {}, 'Not in this order · meals need ' + r.planPacks + ' · ', h('button', { class: 'linkish', onclick: () => setAdj(r.p.id, backAdj()) }, 'Add back')) : null,
     ].filter(Boolean);
-    if (!r.off) meta.push(subSelect('p:' + r.p.id, nameOfPid(r.p.id)));
+    if (!r.off && r.p.sku) { const sub = substituteFor(r.p.sku, r.p.name, r.p.id); if (sub) meta.push(subLine(sub)); }
     if (SHORT_SET.has(r.p.id)) meta.unshift(h('span', { class: 'short-txt' }, '⚠️ Short ' + fmtQty(SHORT_SET.get(r.p.id), r.p.unit) + ' for your meals'));
     const metaEl = h('div', { class: 'order-meta' }); meta.forEach((m, i) => { if (i) metaEl.append(' · '); metaEl.append(m); });
     t.append(h('div', { class: 'order-row compact' + (r.off ? ' off' : '') + (SHORT_SET.has(r.p.id) ? ' short' : '') + (r.have ? ' had' : ''), id: 'row-' + r.p.id },
@@ -2779,6 +2804,9 @@ function renderList(main) {
   }
   main.append(t);
   main.append(orderSection());
+  if (state.order.method === 'store') { main.append(h('div', { class: 'card place-card' }, h('h3', {}, 'Ready to shop?'),
+    h('p', { class: 'quiet' }, 'Your list is sorted aisle by aisle for Save-On-Foods Brighton. Tick items off as they go in your cart.'),
+    h('button', { class: 'btn accent place-btn', onclick: () => { if (unmarked().length) { openWrap(); return; } openStoreList(); } }, '🧾 Open my in-store list · ' + money(L.cost + extrasTotal())))); return; }
   main.append(
     h('div', { class: 'card place-card' },
       h('h3', {}, 'Ready to order?'),
@@ -2846,8 +2874,8 @@ function buildOrder(L) {
       lineTotal: Math.round(each * qty * 100) / 100, source, searchUrl: searchUrl(name) }, extra || {});
   };
   const items = [];
-  for (const r of L.rows) if (r.packs > 0) items.push(line(r.p.name, r.p.sku, r.packs, r.p.price, r.p.sale, 'meals', { aisle: r.p.aisle, neededFor: state.plan.map(m => RMAP[m.rid]).filter(rc => rc && rc.ing.some(([pid]) => pid === r.p.id)).map(rc => rc.name), allowSubstitutes: subOf('p:' + r.p.id) === 'allow' }));
-  for (const e of orderExtras()) items.push(line(e.name, e.sku, e.qty, e.price, e.sale, e.reason ? 'grocery list' : 'added item', { allowSubstitutes: subOf('s:' + e.sku) === 'allow' }));
+  for (const r of L.rows) if (r.packs > 0) items.push(line(r.p.name, r.p.sku, r.packs, r.p.price, r.p.sale, 'meals', { aisle: r.p.aisle, neededFor: state.plan.map(m => RMAP[m.rid]).filter(rc => rc && rc.ing.some(([pid]) => pid === r.p.id)).map(rc => rc.name), allowSubstitutes: true, preferredSubstitute: r.p.sku ? substituteFor(r.p.sku, r.p.name, r.p.id) : null }));
+  for (const e of orderExtras()) items.push(line(e.name, e.sku, e.qty, e.price, e.sale, e.reason ? 'grocery list' : 'added item', { allowSubstitutes: true, preferredSubstitute: substituteFor(e.sku, e.name, e.pid) }));
   const total = items.reduce((t, x) => t + x.lineTotal, 0);
   const fee = fulfilFee();
   const fulfilment = { method: o.method, date: o.date, timeslot: w ? w[1] : '', store: STORE_ADDR, summary: orderSummary(), fee: fee.amount, feeNote: fee.label };
@@ -2864,7 +2892,8 @@ function buildOrder(L) {
       'Open saveonfoods.com and make sure the store is Save-On-Foods Brighton (store 5545).',
       'Make sure the user is signed in to their Save-On-Foods account' + (state.rewards ? ' and More Rewards card ' + state.rewards + ' is linked.' : '.'),
       'For each item, search the name (or open searchUrl), match the SKU when shown, and add qty to the cart.',
-      'Set each item’s substitution: allowSubstitutes true = Allow Substitutions with Shopper’s Choice; false = do not allow.',
+      'Allow substitutions on every item. Where preferredSubstitute is given, set it as the Preferred Substitute; otherwise choose Shopper’s Choice.',
+      'Never pick a substitute that adds any of these: ' + (avoidList().join(', ') || 'nothing listed') + '.',
       'Book ' + fulfilment.summary + '. If that timeslot is full, ask the user before picking another.',
       'The order must be at least $' + MIN_ORDER + ' before fees and taxes.',
       'When the cart is ready, write back to this order: status "in_cart", fulfilment.actualFee (the pickup or delivery fee Save-On shows for the booked slot) and totals.cartTotal (Save-On’s estimated total).',
@@ -2882,7 +2911,7 @@ function orderText(rec) {
     'Groceries: ' + money(rec.totals.groceries) + ' for ' + rec.totals.itemCount + ' items · ' + f.feeNote + (rec.customer.moreRewards ? ' · More Rewards ' + rec.customer.moreRewards : ''),
     '',
     'Items (qty × name · SKU · price):',
-    ...rec.items.map((x, i) => (i + 1) + '. ' + x.qty + ' × ' + x.name + (x.sku ? ' · SKU ' + x.sku : '') + ' · ' + money(x.lineTotal) + (x.onSale ? ' (sale)' : '') + ' · ' + (x.allowSubstitutes ? 'substitutes OK' : 'no substitutes') + ' · ' + x.source),
+    ...rec.items.map((x, i) => (i + 1) + '. ' + x.qty + ' × ' + x.name + (x.sku ? ' · SKU ' + x.sku : '') + ' · ' + money(x.lineTotal) + (x.onSale ? ' (sale)' : '') + ' · ' + x.source + (x.preferredSubstitute ? ' · sub: ' + x.preferredSubstitute.name + ' (SKU ' + x.preferredSubstitute.sku + ')' : '')),
     '',
     'Instructions:', ...rec.instructions.map(t => '- ' + t)].join('\n');
 }
@@ -3092,7 +3121,7 @@ function extrasSection() {
       h('div', { class: 'grow' }, h('div', { class: 'order-name' }, splitName(e.name)[1]),
         h('div', { class: 'order-meta' }, splitName(e.name)[0] ? h('span', { class: 'brand-txt' }, splitName(e.name)[0] + (e.off || e.sale != null ? ' · ' : '')) : '', e.off ? h('span', {}, 'Not in this order · ', h('button', { class: 'linkish', onclick: () => setOff(false) }, 'Add back'), ' · ',
             h('button', { class: 'linkish', onclick: () => { state.extras = state.extras.filter(x => x !== e); save(); render(); } }, 'Clear'))
-          : e.sale != null ? h('span', { class: 'sale-txt' }, 'On sale, reg. ' + money(e.price)) : '', e.off ? '' : [' · ', subSelect('s:' + e.sku, e.name)])),
+          : e.sale != null ? h('span', { class: 'sale-txt' }, 'On sale, reg. ' + money(e.price)) : '', e.off ? '' : (() => { const sub = substituteFor(e.sku, e.name, e.pid); return sub ? [' · ', subLine(sub)] : ''; })())),
       h('div', { class: 'order-side' },
         qtyControl(e.off ? 0 : e.qty, v => { if (v === 0) { if (!e.off) setOff(true); return; } e.qty = v; e.off = false; save(); render(); }, 0),
         h('div', { class: 'row order-sub' }, e.off ? SPACER() : delBtn(() => setOff(true), e.name),
@@ -3231,7 +3260,7 @@ function openGroceryList(mode = 'pantry') {
           h('div', {}, h('span', { class: 'tag' + (g.reason === 'added' ? '' : ' warn') }, REASON[g.reason] || 'On your list'),
             g.pid && inMeals.has(g.pid) ? h('span', { class: 'tag lock' }, 'Also in this week’s meals') : null,
           g.have ? h('span', { class: 'tag have-tag' }, 'Moved to your pantry') : null),
-          g.skip ? null : h('div', { class: 'sub-wrap', onclick: e => e.stopPropagation() }, subSelect('s:' + g.sku, g.name))),
+          g.skip ? null : (() => { const sub = substituteFor(g.sku, g.name, g.pid); return sub ? h('div', { class: 'sub-wrap' }, subLine(sub)) : null; })()),
         h('div', { class: 'order-side' }, qtyControl(g.skip ? 0 : g.qty, v => { if (v === 0) g.skip = true; else { g.qty = v; setGrocerySkip(g, false); } save(); draw(); }, 0),
           h('div', { class: 'row order-sub' }, haveBtn(() => haveGroceryItem(g, draw), g.name, !!g.have), g.skip ? SPACER() : delBtn(e => { e.preventDefault(); g.skip = true; save(); draw(); }, g.name),
             h('span', { class: 'num nowrap order-price' }, g.skip ? '—' : money(g.qty * (g.sale ?? g.price))))));
@@ -3298,25 +3327,155 @@ function orderSummary() {
     const a = o.address;
     return 'Delivery ' + when + ' to ' + [a.unit && 'Unit ' + a.unit, a.street, a.city, a.postal.toUpperCase()].filter(Boolean).join(', ') + (a.notes ? ' — ' + a.notes : '');
   }
+  if (o.method === 'store') return 'Shopped in store at ' + STORE_ADDR;
   return 'Pickup ' + when + ' at ' + STORE_ADDR;
 }
-function subs() { if (!state.subs) state.subs = { def: 'allow', items: {} }; return state.subs; }
-const subOf = key => subs().items[key] || subs().def;
-function subSelect(key, label) {
-  const sel = h('select', { class: 'sub-select', 'aria-label': 'Substitutions for ' + label, onchange: e => { const v = e.target.value; if (v === subs().def) delete subs().items[key]; else subs().items[key] = v; save(); } },
-    h('option', { value: 'allow' }, 'Substitutes OK'), h('option', { value: 'none' }, 'No substitutes'));
-  sel.value = subOf(key);
-  return sel;
+// ---------- in-store shopping list, in walking order ----------
+// Save-On doesn't publish store maps, so this is a typical Save-On layout (fresh around the outside, centre
+// aisles, cold and frozen last). The shopper can reorder sections to match the Brighton store.
+const ROUTE_DEFAULT = ['Produce', 'Bakery', 'Deli', 'Meat & Seafood', 'Breakfast & Spreads', 'Baking & Spices', 'Pasta, Rice & Grains', 'Canned & Soups',
+  'Sauces, Oils & Condiments', 'International', 'Snacks', 'Drinks', 'Plant-based', 'Baby', 'Pet', 'Household', 'Health & Beauty', 'Floral & Garden', 'Dairy & Eggs', 'Frozen', 'Other'];
+const SECTION_ICON = { 'Produce': '🥦', 'Bakery': '🥖', 'Deli': '🥪', 'Meat & Seafood': '🥩', 'Breakfast & Spreads': '🥣', 'Baking & Spices': '🧂', 'Pasta, Rice & Grains': '🍝', 'Canned & Soups': '🥫',
+  'Sauces, Oils & Condiments': '🫙', 'International': '🌏', 'Snacks': '🍪', 'Drinks': '🧃', 'Plant-based': '🌱', 'Baby': '🍼', 'Pet': '🐾', 'Household': '🧻', 'Health & Beauty': '🧴', 'Floral & Garden': '💐', 'Dairy & Eggs': '🥛', 'Frozen': '🧊', 'Other': '🛒' };
+const PANTRY_RULES = [
+  ['Sauces, Oils & Condiments', /sauce|salsa|ketchup|mustard|dijon|mayo|dressing|vinegar|\boil\b|pesto|curry paste|bbq|soy|relish|pickle|olives?\b/i],
+  ['Breakfast & Spreads', /cereal|granola|oats?\b|oatmeal|pancake|syrup|peanut butter|almond butter|\bjam\b|honey|spread|nutella/i],
+  ['Baking & Spices', /flour|sugar|baking|yeast|spice|seasoning|cinnamon|vanilla|cocoa|chips? \(?chocolate|chocolate chips|\bsalt\b(?! added)|ground pepper|peppercorn|paprika|cumin|oregano/i],
+  ['Pasta, Rice & Grains', /pasta|spaghetti|penne|macaroni|fusilli|noodle|\brice\b|quinoa|couscous|lentil|barley/i],
+  ['Canned & Soups', /canned|\bbeans?\b|chickpea|diced|crushed|tomato paste|soup|broth|stock|tuna|\bcorn\b|coconut milk/i],
+  ['Snacks', /chips|crackers|cookie|\bbars?\b|almonds|cashew|\bnuts\b|popcorn|pretzel|candy|chocolate|trail mix/i],
+  ['Drinks', /juice|\bpop\b|water|coffee|\btea\b|soda|drink|cola/i],
+];
+function sectionOf(name, aisle) {
+  if (aisle === 'Pantry' || !aisle) { for (const [sec, re] of PANTRY_RULES) if (re.test(name)) return sec; return aisle ? 'Canned & Soups' : 'Other'; }
+  return ROUTE_DEFAULT.includes(aisle) ? aisle : 'Other';
 }
+const route = () => { const r = (state.route || []).filter(x => ROUTE_DEFAULT.includes(x)); return r.concat(ROUTE_DEFAULT.filter(x => !r.includes(x))); };
+function storeItems() {
+  const L = computeList(), out = [];
+  for (const r of L.rows) if (r.packs > 0) out.push({ key: 'p:' + r.p.id, name: r.p.name, label: nameOfPid(r.p.id), detail: r.p.name, qty: r.packs, price: r.packs * eff(r.p), section: sectionOf(r.p.name, r.p.aisle) });
+  for (const e of orderExtras()) { const c = BY_SKU[e.sku]; out.push({ key: 's:' + e.sku, name: e.name, label: splitName(e.name)[1], detail: splitName(e.name)[0], qty: e.qty, price: e.qty * (e.sale ?? e.price), section: sectionOf(e.name, c ? c[2] : (e.pid && PMAP[e.pid] ? PMAP[e.pid].aisle : '')) }); }
+  return { L, items: out };
+}
+function openStoreList() {
+  const { L, items } = storeItems();
+  if (!state.storeTicks) state.storeTicks = {};
+  const ticks = state.storeTicks, order = route();
+  const groups = order.map(sec => [sec, items.filter(i => i.section === sec).sort((a, b) => a.label.localeCompare(b.label))]).filter(g => g[1].length);
+  const prog = h('div', { class: 'store-prog' });
+  const bar = h('div', { class: 'store-bar' }, h('span'));
+  const upd = () => { const n = items.filter(i => ticks[i.key]).length; prog.textContent = n + ' of ' + items.length + ' items in your cart'; bar.firstChild.style.width = (items.length ? n / items.length * 100 : 0) + '%'; };
+  const body = groups.map(([sec, list], gi) => h('div', { class: 'store-sec' },
+    h('div', { class: 'store-sec-h' }, h('span', { class: 'store-step' }, String(gi + 1)), h('b', {}, (SECTION_ICON[sec] || '') + ' ' + sec), h('span', { class: 'quiet' }, list.length + (list.length === 1 ? ' item' : ' items'))),
+    ...list.map(i => {
+      const row = h('label', { class: 'store-item' + (ticks[i.key] ? ' got' : '') },
+        h('input', { type: 'checkbox', checked: !!ticks[i.key], onchange: e => { if (e.target.checked) ticks[i.key] = true; else delete ticks[i.key]; row.classList.toggle('got', e.target.checked); save(); upd(); } }),
+        h('span', { class: 'grow' }, h('span', { class: 'si-name' }, i.label), i.detail && i.detail !== i.label ? h('span', { class: 'quiet si-brand' }, i.detail) : null),
+        h('span', { class: 'si-qty' }, '× ' + i.qty), h('span', { class: 'num si-price' }, money(i.price)));
+      return row;
+    })));
+  upd();
+  openSheet(h('h2', {}, '🧾 In-store list'),
+    h('p', { class: 'quiet' }, 'Save-On-Foods Brighton, in walking order. About ' + money(items.reduce((t, i) => t + i.price, 0)) + ' at this week’s prices.'),
+    h('div', { class: 'store-top' }, prog, bar,
+      h('div', { class: 'row wrap', style: 'margin-top:8px' }, h('button', { class: 'btn small secondary', onclick: () => { closeSheet(); openRouteEditor(); } }, 'Change section order'),
+        h('button', { class: 'btn small secondary', onclick: () => { for (const k in ticks) delete ticks[k]; save(); openStoreList(); } }, 'Untick all'))),
+    ...body,
+    h('div', { class: 'card store-done' }, h('b', {}, 'Finished shopping?'),
+      h('p', { class: 'quiet' }, 'Everything on this list goes into your pantry, and this week’s meals move to the Cook tab.'),
+      h('button', { class: 'btn accent', onclick: () => {
+        const missing = items.filter(i => !ticks[i.key]).length;
+        const finish = () => { closeSheet(); state.storeTicks = {}; markOrdered(L); toast('Groceries added to your pantry'); };
+        if (!missing) { finish(); return; }
+        openSheet(h('h2', {}, 'Some items aren’t ticked'), h('p', { class: 'quiet' }, missing + (missing === 1 ? ' item isn’t' : ' items aren’t') + ' ticked. Finish anyway? Everything on the list is added to your pantry, so untick or remove anything you didn’t buy on the List tab first.'),
+          h('div', { class: 'row wrap' }, h('button', { class: 'btn', onclick: finish }, 'Finish anyway'), h('button', { class: 'btn secondary', onclick: () => openStoreList() }, 'Back to my list')));
+      } }, 'I’m done shopping')));
+}
+function openRouteEditor() {
+  const draw = () => {
+    const r = route();
+    const move = (i, d) => { const j = i + d; if (j < 0 || j >= r.length) return; [r[i], r[j]] = [r[j], r[i]]; state.route = r; save(); draw(); };
+    openSheet(h('h2', {}, 'Store sections, in walking order'),
+      h('p', { class: 'quiet' }, 'Save-On doesn’t publish store maps, so this starts from a typical Save-On layout: fresh food round the outside, centre aisles, then dairy and frozen last so they stay cold. Move sections to match the Brighton store.'),
+      h('div', { class: 'route-list' }, ...r.map((sec, i) => h('div', { class: 'route-row' }, h('span', { class: 'store-step' }, String(i + 1)), h('span', { class: 'grow' }, (SECTION_ICON[sec] || '') + ' ' + sec),
+        h('button', { class: 'route-btn', 'aria-label': 'Move ' + sec + ' up', disabled: i === 0, onclick: () => move(i, -1) }, '↑'),
+        h('button', { class: 'route-btn', 'aria-label': 'Move ' + sec + ' down', disabled: i === r.length - 1, onclick: () => move(i, 1) }, '↓')))),
+      h('div', { class: 'row wrap', style: 'margin-top:12px' }, h('button', { class: 'btn', onclick: () => { closeSheet(); if (state.order.method === 'store' && tab === 'list') openStoreList(); } }, 'Done'),
+        h('button', { class: 'btn secondary', onclick: () => { state.route = null; save(); draw(); } }, 'Reset to typical layout')));
+  };
+  draw();
+}
+// ---------- substitutions: always allowed, with a similar product picked for each item ----------
+// The substitute must not bring in an allergen, an avoided food or a diet problem that the original item doesn't have,
+// and keeps "gluten free", "dairy free", "vegan" and "nut free" claims.
+const ALLERGEN_WORDS = { peanut: /peanut/i, treenut: /almond|cashew|walnut|pecan|hazelnut|pistachio|macadamia|tree ?nut|praline/i, dairy: /\bmilk\b|cheese|\bcream\b|yogh?urt|whey|butter(?!nut)|ghee/i,
+  egg: /\beggs?\b|mayo/i, wheat: /wheat|flour|gluten(?! ?free)|barley|\brye\b|semolina|couscous/i, soy: /\bsoy|tofu|edamame|miso/i, fish: /salmon|tuna|\bcod\b|tilapia|halibut|anchov|sardine|\bfish\b/i,
+  shellfish: /shrimp|prawn|crab|lobster|scallop|mussel|clam|oyster/i, sesame: /sesame|tahini/i, mustard: /mustard|dijon/i };
+const MEAT_WORDS = /beef|pork|chicken|turkey|ham\b|bacon|sausage|pepperoni|salami|lamb|veal|salmon|tuna|shrimp|fish/i;
+const CLAIMS = [/gluten[ -]?free/i, /dairy[ -]?free|lactose[ -]?free/i, /\bvegan\b/i, /nut[ -]?free/i, /organic/i];
+function subProblem(orig, cand) {
+  const hh = state.household, d = new Set(hh.diets || []);
+  for (const a of hh.allergens || []) { const re = ALLERGEN_WORDS[a]; if (re && re.test(cand) && !re.test(orig)) return true; }
+  for (const t of (hh.customAllergies || []).concat(hh.avoid || [])) { const re = termRe(t); if (re.test(cand) && !re.test(orig)) return true; }
+  if ((d.has('vegetarian') || d.has('vegan')) && MEAT_WORDS.test(cand) && !MEAT_WORDS.test(orig)) return true;
+  if (d.has('nopork') && /pork|ham\b|bacon/i.test(cand) && !/pork|ham\b|bacon/i.test(orig)) return true;
+  for (const c of CLAIMS) if (c.test(orig) && !c.test(cand)) return true;
+  // Mixed packs can hide ingredients the name doesn't list.
+  const MIXED = /variety|assorted|\bmix(ed)?\b|medley|sampler/i;
+  if (MIXED.test(cand) && !MIXED.test(orig)) return true;
+  return false;
+}
+const subCache = {};
+// Best stand-in for a catalogue item: same food, similar package size, closest price per unit.
+function substituteFor(sku, name, pid) {
+  const key = sku + '|' + JSON.stringify([state.household.allergens, state.household.customAllergies, state.household.avoid, state.household.diets]);
+  if (!CATALOG) return null;
+  if (key in subCache) return subCache[key];
+  const me = BY_SKU[sku];
+  const wordsOf = n => new Set(splitName(n)[1].toLowerCase().replace(/\d+(\.\d+)?\s*(g|kg|ml|l|lb|oz)\b/g, ' ').split(/[^a-z]+/).filter(w => w.length > 2));
+  const mine = wordsOf(name);
+  const sim = n => { const w = wordsOf(n); let both = 0; for (const x of w) if (mine.has(x)) both++; return both / (w.size + mine.size - both || 1); };
+  const myPer = me && me[3] > 0 ? (me[6] ?? me[5]) / me[3] : null;
+  const pick = pool => {
+    let best = null, bestScore = Infinity;
+    for (const c of pool) {
+      if (c[0] === sku || subProblem(name, c[1])) continue;
+      if (me && c[4] === me[4] && me[3] > 0 && c[3] > 0 && (c[3] < me[3] * 0.6 || c[3] > me[3] * 1.6)) continue; // keep the package size close
+      const sm = sim(c[1]);
+      if (sm < 0.2) continue; // has to be the same kind of food
+      const per = c[3] > 0 ? (c[6] ?? c[5]) / c[3] : null;
+      const priceGap = myPer && per && c[4] === me[4] ? Math.abs(Math.log(per / myPer)) : Math.abs((c[6] ?? c[5]) - (me ? (me[6] ?? me[5]) : 0)) / 10;
+      const score = priceGap + (1 - sm) * 2;
+      if (score < bestScore) { bestScore = score; best = { sku: c[0], name: c[1] }; }
+    }
+    return best;
+  };
+  let best = pid && BY_PID[pid] ? pick(BY_PID[pid]) : null;
+  if (!best && me) {
+    const words = [...mine].slice(0, 3);
+    if (words.length) best = pick(rankCatalog(words).filter(c => c[2] === me[2]).slice(0, 60));
+  }
+  return (subCache[key] = best);
+}
+function avoidList() {
+  const hh = state.household, names = Object.fromEntries(ALLERGENS);
+  return (hh.allergens || []).map(a => names[a] || a).concat(hh.customAllergies || [], hh.avoid || [], (hh.diets || []).map(d => ({ vegetarian: 'meat (vegetarian)', vegan: 'animal products (vegan)', glutenfree: 'gluten', dairyfree: 'dairy', nopork: 'pork' })[d] || d));
+}
+const subLine = sub => sub ? h('span', { class: 'sub-txt' }, 'If out: ' + shortName(sub.name)) : null;
+
 function orderSection() {
   const o = state.order, a = o.address;
   if (o.date && o.date <= localISO(new Date())) o.date = ''; // an old date from a past week
   const setv = (obj, k) => e => { obj[k] = e.target.value; save(); summary.textContent = orderSummary(); };
   const summary = h('p', { class: 'savebar' }, orderSummary());
+  const methods = h('div', { class: 'row wrap' }, ...[['pickup', '🏬 Pickup'], ['delivery', '🚚 Delivery'], ['store', '🛒 I’ll shop in store']].map(([m, l]) =>
+      h('button', { class: 'chip' + (o.method === m ? ' on' : ''), 'aria-pressed': o.method === m ? 'true' : 'false', onclick: () => { o.method = m; save(); render(); } }, l)));
+  if (o.method === 'store') return h('div', { class: 'card', id: 'orderCard' }, h('h3', {}, 'How do you want to shop?'), methods,
+    h('p', { class: 'quiet' }, 'Shop at ' + STORE_ADDR + ' yourself. P2P sorts your list in the order you walk the store, so you go round once.'),
+    h('button', { class: 'linkish', onclick: openRouteEditor }, 'Change the order of the store sections'));
   const card = h('div', { class: 'card', id: 'orderCard' },
-    h('h3', {}, 'Pickup or delivery'),
-    h('div', { class: 'row wrap' }, ...[['pickup', '🏬 Pickup'], ['delivery', '🚚 Delivery']].map(([m, l]) =>
-      h('button', { class: 'chip' + (o.method === m ? ' on' : ''), 'aria-pressed': o.method === m ? 'true' : 'false', onclick: () => { o.method = m; save(); render(); } }, l))),
+    h('h3', {}, 'How do you want to shop?'),
+    methods,
     o.method === 'pickup'
       ? h('p', { class: 'quiet' }, 'Pick up at ' + STORE_ADDR + '.')
       : h('div', {},
@@ -3338,9 +3497,7 @@ function orderSection() {
     h('p', { class: 'quiet' }, 'Save-On shows which slots are open at checkout. Claude books this one, or checks with you if it’s full.'),
     h('p', { class: 'quiet fee-line' }, fulfilFee().label + '.'),
     h('h3', {}, 'Substitutions'),
-    h('p', { class: 'quiet' }, 'If an item is out of stock, should the shopper pick a similar one? You can change this for any item in the list above.'),
-    h('div', { class: 'row wrap' }, ...[['allow', 'Allow (shopper’s choice)'], ['none', 'Don’t substitute']].map(([k, l]) =>
-      h('button', { class: 'chip' + (subs().def === k ? ' on' : ''), 'aria-pressed': subs().def === k ? 'true' : 'false', onclick: () => { subs().def = k; save(); render(); } }, l))),
+    h('p', { class: 'quiet sub-note' }, 'Substitutions are always on: if an item is out of stock, the shopper swaps in the similar product shown under it. P2P picks each one to fit your allergies and food preferences.'),
     summary);
   return card;
 }
