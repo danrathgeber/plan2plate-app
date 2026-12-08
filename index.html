@@ -2352,6 +2352,29 @@ function qtyControl(value, onChange, min = 1) {
 
 // ---------- other Save-On items added to the order ----------
 // Grocery-list items go into every order automatically unless unticked in Review.
+// Set how many of a product the order has, wherever they come from. More goes on as an added item;
+// less comes off added items first, then the grocery list, then the meal ingredients.
+function setOrderCount(c, v) {
+  let delta = v - orderCount(c[0]);
+  // Going up first restores meal ingredients that were cut back.
+  for (const r of computeList().rows.filter(r => r.p.sku === c[0] && (r.off || r.packs < r.planPacks))) {
+    if (delta <= 0) break; const cur = r.off ? 0 : r.packs, nv = Math.min(r.planPacks, cur + delta); delta -= nv - cur;
+    if (nv === r.planPacks) delete listAdj()[r.p.id]; else listAdj()[r.p.id] = { packs: nv };
+  }
+  if (delta > 0) {
+    const have = state.extras.find(e => e.sku === c[0]);
+    if (have) have.qty += delta; else { const g = groceryFromCatalog(c, 'added'); state.extras.push({ sku: c[0], name: c[1], price: c[5], sale: c[6], qty: delta, pid: g.pid, size: g.size }); }
+  }
+  for (const e of state.extras.filter(e => e.sku === c[0])) { if (delta >= 0) break; const take = Math.min(e.qty, -delta); e.qty -= take; delta += take; }
+  state.extras = state.extras.filter(e => e.qty > 0);
+  for (const g of fromList().filter(g => g.sku === c[0])) { if (delta >= 0) break; const take = Math.min(g.qty, -delta); if (take >= g.qty) g.skip = true; else g.qty -= take; delta += take; }
+  if (delta < 0) for (const r of computeList().rows.filter(r => r.p.sku === c[0] && r.packs > 0)) {
+    if (delta >= 0) break; const nv = Math.max(0, r.packs + delta); delta += r.packs - nv;
+    listAdj()[r.p.id] = nv === 0 ? { off: true } : nv === r.planPacks ? undefined : { packs: nv };
+    if (!listAdj()[r.p.id]) delete listAdj()[r.p.id];
+  }
+  save(); render();
+}
 // How many of a product are already in this order: for the meals, from the grocery list, or added.
 function orderCount(sku) {
   let n = 0;
@@ -2368,8 +2391,8 @@ function extrasSection() {
   const search = catalogSearch(c => {
     const have = state.extras.find(e => e.sku === c[0]);
     if (have) have.qty++; else { const g = groceryFromCatalog(c, 'added'); state.extras.push({ sku: c[0], name: c[1], price: c[5], sale: c[6], qty: 1, pid: g.pid, size: g.size }); }
-    save(); render(); toast('Added ' + shortName(c[1]) + ' to this order');
-  }, 'Search ' + (CATALOG ? CATALOG.items.length.toLocaleString() + ' ' : '') + 'Save-On items: coffee, paper towels, snacks…', 'extras', sku => orderCount(sku));
+    save(); render(); toast('Added ' + c[1].replace(/\s*[,(].*$/, '') + ' to this order');
+  }, 'Search ' + (CATALOG ? CATALOG.items.length.toLocaleString() + ' ' : '') + 'Save-On items: coffee, paper towels, snacks…', 'extras', sku => orderCount(sku), setOrderCount);
   box.append(h('h3', {}, 'Add other items'), h('p', { class: 'quiet' }, 'Household items, snacks, drinks or anything else from Save-On, just for this order.'), search);
   for (const e of state.extras) {
     box.append(h('div', { class: 'order-row' },
@@ -2470,7 +2493,7 @@ function rankCatalog(words) {
   }
   return scored.sort((a, b) => b[0] - a[0]).map(x => x[1]);
 }
-function catalogSearch(onPick, placeholder, key = 'default', countOf = () => 0) {
+function catalogSearch(onPick, placeholder, key = 'default', countOf = () => 0, setCount = null) {
   const results = h('div', { class: 'results' });
   const draw = () => {
     const q = searchQuery[key] || '';
@@ -2480,8 +2503,9 @@ function catalogSearch(onPick, placeholder, key = 'default', countOf = () => 0) 
     results.replaceChildren(...(hits.length ? hits.slice(0, 10).map(c => {
       const n = countOf(c[0]);
       return h('div', { class: 'result result-row' },
-        h('div', { class: 'grow' }, h('div', {}, c[1]), h('div', { class: 'quiet' }, money(c[6] ?? c[5]) + (c[6] != null ? ' · on sale' : '') + (n ? ' · ' + n + ' already in order' : ''))),
-        h('button', { class: 'btn small add-btn', 'aria-label': 'Add ' + c[1], onclick: () => onPick(c) }, n ? '+ 1 more' : '+ Add'));
+        h('div', { class: 'grow' }, h('div', {}, c[1]), h('div', { class: 'quiet' }, money(c[6] ?? c[5]) + (c[6] != null ? ' · on sale' : '') + (n ? ' · in your order' : ''))),
+        n && setCount ? qtyControl(n, v => setCount(c, v), 0)
+          : h('button', { class: 'btn small add-btn', 'aria-label': 'Add ' + c[1], onclick: () => onPick(c) }, '+ Add'));
     }) : [h('p', { class: 'quiet' }, 'No match. Try a shorter word.')]));
   };
   const search = h('input', { type: 'search', class: 'search', placeholder: CATALOG ? placeholder : 'Loading the Save-On catalogue…', value: searchQuery[key] || '',
@@ -2499,7 +2523,8 @@ function openGroceryList() {
       h('button', { class: 'btn small secondary', title: 'Remove', onclick: () => { state.groceryList = state.groceryList.filter(x => x !== g); save(); draw(); } }, '✕')));
     openSheet(h('h2', {}, '🛒 Grocery list'),
       h('p', { class: 'quiet' }, 'Anything you mark empty, staples that run out while cooking, and anything you add here. They’re added to your next order automatically; untick any you don’t need on the List tab.'),
-      catalogSearch(c => { addToGroceryList(groceryFromCatalog(c, 'added')); save(); draw(); toast('Added ' + shortName(c[1]) + ' to your grocery list'); }, 'Add an item: coffee, paper towels, milk…', 'grocery', sku => { const g = state.groceryList.find(x => x.sku === sku); return g ? g.qty : 0; }),
+      catalogSearch(c => { addToGroceryList(groceryFromCatalog(c, 'added')); save(); draw(); toast('Added ' + shortName(c[1]) + ' to your grocery list'); }, 'Add an item: coffee, paper towels, milk…', 'grocery', sku => { const g = state.groceryList.find(x => x.sku === sku); return g ? g.qty : 0; },
+        (c, v) => { const g = state.groceryList.find(x => x.sku === c[0]); if (!g) return; if (v < 1) state.groceryList = state.groceryList.filter(x => x !== g); else g.qty = v; save(); draw(); }),
       ...(rows.length ? rows : [h('p', { class: 'muted' }, 'Your grocery list is empty.')]),
       h('div', { class: 'row', style: 'margin-top:12px' }, h('button', { class: 'btn', onclick: () => { closeSheet(); render(); } }, 'Done')));
   };
