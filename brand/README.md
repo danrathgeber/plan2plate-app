@@ -23,7 +23,8 @@ Font: **Oswald SemiBold** (Google Fonts). In these files the letters are outline
 | `p2p-mark-white.svg` / `.png` | The mark alone, on green |
 | `p2p-mark-on-dark.svg` / `.png` | The mark alone, on dark |
 | `p2p-app-icon.svg`, `p2p-app-icon-1024/512/192.png` | App icon: white mark on a green rounded square |
-| `apple-touch-icon-180.png` | iPhone home-screen icon |
+| `p2p-app-icon-square.svg`, `apple-touch-icon-180.png` | iPhone and iPad home-screen icon (square corners: iOS rounds them) |
+| `p2p-app-icon-maskable.svg`, `p2p-app-icon-maskable-512/192.png` | Android adaptive icon (full-bleed, mark in the safe zone) |
 | `favicon-48.png`, `favicon-32.png` | Browser tab icon |
 | `p2p-logo-sheet.png` | All versions on one page |
 
