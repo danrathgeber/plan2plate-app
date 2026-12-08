@@ -408,6 +408,31 @@ input[type=checkbox] { accent-color: var(--brand-dark); }
 .order-sub .order-price { min-width: 58px; text-align: right; padding-top: 0; }
 .order-side { gap: 8px; }
 @media (min-width: 900px) { .order-side { flex-direction: row; align-items: center; gap: 12px; } }
+/* sign up / log in */
+.auth-wrap { max-width: 440px; margin: 0 auto; padding: 0 18px 48px; }
+.auth-hero { background: var(--brand, #27BD5C); color: #fff; margin: 0 -18px 18px; padding: calc(28px + env(safe-area-inset-top)) 24px 30px; border-radius: 0 0 28px 28px; text-align: center; }
+.auth-logo .lockup { height: 54px; width: auto; max-width: 100%; }
+.auth-hero p { margin: 14px auto 0; max-width: 320px; font-size: 16px; line-height: 1.45; color: #F2FFF6; }
+.auth-card { padding: 18px 18px 14px; }
+.auth-tabs { display: grid; grid-template-columns: 1fr 1fr; background: #EEF3EF; border-radius: 12px; padding: 4px; margin-bottom: 14px; }
+.auth-tabs button { border: 0; background: none; padding: 10px; border-radius: 9px; font: inherit; font-weight: 700; color: #5E6A62; cursor: pointer; }
+.auth-tabs button.on { background: #fff; color: var(--ink, #17241C); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+.auth-field { display: block; margin: 0 0 12px; }
+.auth-field span { display: block; font-weight: 600; font-size: 14px; margin-bottom: 5px; }
+.auth-input { width: 100%; box-sizing: border-box; font: inherit; font-size: 16px; padding: 12px 14px; border: 1px solid var(--line, #D9E1DB); border-radius: 12px; background: #fff; }
+.auth-input:focus { outline: 2px solid var(--brand, #27BD5C); outline-offset: 0; border-color: transparent; }
+.auth-bring { display: flex; gap: 10px; align-items: flex-start; font-size: 14px; margin: 2px 0 12px; line-height: 1.35; }
+.auth-bring input { width: 20px; height: 20px; flex: none; margin-top: 1px; accent-color: var(--brand-dark, #178A42); }
+.auth-err { color: #A1301E; font-weight: 600; font-size: 14px; margin: 0 0 10px; min-height: 0; }
+.auth-err:empty { display: none; }
+.auth-submit { width: 100%; padding: 13px; font-size: 16px; }
+.auth-switch { text-align: center; margin: 12px 0 2px; }
+.auth-skip { text-align: center; margin-top: 18px; }
+.auth-skip .btn { width: 100%; }
+.auth-skip p { font-size: 13px; margin-top: 10px; }
+.account-card { display: flex; align-items: center; gap: 12px; }
+@media (min-width: 900px) { .auth-hero { border-radius: 28px; margin: 28px -18px 22px; } }
+@media (min-width: 900px) { #app.auth-mode { display: block; } .auth-wrap { padding-top: 8px; } .auth-hero { margin: 28px 0 22px; } }
 
 </style>
 </head>
@@ -1613,7 +1638,13 @@ const ALLERGENS = [
 const DIETS = [['vegetarian', 'Vegetarian'], ['vegan', 'Vegan'], ['glutenfree', 'Gluten-free'], ['dairyfree', 'Dairy-free'], ['nopork', 'No pork']];
 const GOALS = [['quick', 'Quick and easy'], ['healthy', 'Healthy'], ['lowcarb', 'Low carb'], ['lowcal', 'Low calorie'], ['protein', 'High protein'], ['kids', 'Kid-friendly']];
 const TYPES = [['breakfast', 'Breakfasts'], ['lunch', 'Lunches'], ['supper', 'Suppers']];
-const STORE_KEY = 'p2p-prototype-v1';
+// ---------- accounts (prototype: kept on this device only) ----------
+// Each account has its own saved plan, pantry and settings. "Skip login" uses the device's shared data.
+const SESSION_KEY = 'p2p-session', ACCOUNTS_KEY = 'p2p-accounts', BASE_KEY = 'p2p-prototype-v1';
+function readJSON(k, d) { try { return JSON.parse(localStorage.getItem(k)) || d; } catch (e) { return d; } }
+function writeJSON(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* ignore */ } }
+var session = readJSON(SESSION_KEY, null);
+const STORE_KEY = session && session.email ? BASE_KEY + ':' + session.email : BASE_KEY;
 
 const DEFAULT_STATE = {
   setupDone: false,
@@ -2184,6 +2215,8 @@ const ICONS = {
 
 let lastTab = null;
 function render() {
+  if (!session) { renderAuth(); return; }
+  root().classList.remove('auth-mode');
   const main = h('main', { class: 'tab-' + tab });
   const ap = main.append.bind(main); // skip empty pieces (a card that has nothing to show returns null)
   main.append = (...kids) => ap(...kids.flat().filter(k => k != null && k !== false));
@@ -2205,6 +2238,80 @@ function render() {
     brandHeader(),
     main, tabs);
   window.scrollTo(0, keepY);
+}
+
+async function hashPassword(pw, salt) {
+  const data = new TextEncoder().encode(salt + ':' + pw);
+  if (window.crypto && crypto.subtle) {
+    const buf = await crypto.subtle.digest('SHA-256', data);
+    return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
+  }
+  let x = 0; for (const b of data) x = (x * 31 + b) | 0; return 'weak-' + x; // very old browsers only
+}
+function startSession(sess) { writeJSON(SESSION_KEY, sess); location.reload(); }
+function signOut() { writeJSON(SESSION_KEY, null); location.reload(); }
+let authMode = 'signup';
+function renderAuth() {
+  const r = root();
+  r.classList.add('auth-mode');
+  const accounts = readJSON(ACCOUNTS_KEY, {});
+  const err = h('p', { class: 'auth-err', role: 'alert' });
+  const field = (label, attrs) => { const i = h('input', Object.assign({ class: 'auth-input' }, attrs)); return [h('label', { class: 'auth-field' }, h('span', {}, label), i), i]; };
+  const [nameF, nameI] = field('Your name', { type: 'text', autocomplete: 'name', placeholder: 'First name' });
+  const [emailF, emailI] = field('Email', { type: 'email', autocomplete: 'email', inputmode: 'email', placeholder: 'you@example.com' });
+  const [pwF, pwI] = field('Password', { type: 'password', autocomplete: authMode === 'signup' ? 'new-password' : 'current-password', placeholder: authMode === 'signup' ? 'At least 8 characters' : '' });
+  // Data already on this device (from testing without an account) can come along to a new account.
+  let guestData = null; try { const g = JSON.parse(localStorage.getItem(BASE_KEY) || 'null'); if (g && g.setupDone) guestData = g; } catch (e) { /* ignore */ }
+  const bring = h('input', { type: 'checkbox', checked: true });
+  const isUp = authMode === 'signup';
+  const submit = async e => {
+    e.preventDefault(); err.textContent = '';
+    const email = emailI.value.trim().toLowerCase(), pw = pwI.value;
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { err.textContent = 'Enter a valid email address.'; return; }
+    if (isUp) {
+      const name = nameI.value.trim();
+      if (!name) { err.textContent = 'Enter your name.'; return; }
+      if (pw.length < 8) { err.textContent = 'Use at least 8 characters for your password.'; return; }
+      if (accounts[email]) { err.textContent = 'There’s already an account for that email on this device. Log in instead.'; return; }
+      const salt = Math.random().toString(36).slice(2) + Date.now().toString(36);
+      accounts[email] = { name, salt, hash: await hashPassword(pw, salt), created: today() };
+      writeJSON(ACCOUNTS_KEY, accounts);
+      if (guestData && bring.checked) { try { localStorage.setItem(BASE_KEY + ':' + email, JSON.stringify(guestData)); } catch (x) { /* ignore */ } }
+      startSession({ email, name });
+    } else {
+      const a = accounts[email];
+      if (!a || a.hash !== await hashPassword(pw, a.salt)) { err.textContent = 'That email and password don’t match an account on this device.'; pwI.value = ''; return; }
+      startSession({ email, name: a.name });
+    }
+  };
+  r.replaceChildren(
+    h('div', { class: 'banner' }, 'Prototype · Save-On-Foods Brighton prices from ' + PRICE_DATE + ' · not affiliated with Save-On-Foods'),
+    h('div', { class: 'auth-wrap' },
+      h('div', { class: 'auth-hero' }, h('div', { class: 'auth-logo' }, svg(P2P_LOCKUP_SVG.replace(/ width="[\d.]+" height="[\d.]+"/, ''), 'lockup')),
+        h('p', {}, 'Plan your week, use what you have, and order from Save-On-Foods in one tap.')),
+      h('div', { class: 'card auth-card' },
+        h('div', { class: 'auth-tabs', role: 'tablist' },
+          h('button', { role: 'tab', 'aria-selected': isUp ? 'true' : 'false', class: isUp ? 'on' : '', onclick: () => { authMode = 'signup'; renderAuth(); } }, 'Create account'),
+          h('button', { role: 'tab', 'aria-selected': !isUp ? 'true' : 'false', class: !isUp ? 'on' : '', onclick: () => { authMode = 'login'; renderAuth(); } }, 'Log in')),
+        h('form', { onsubmit: submit, novalidate: true },
+          isUp ? nameF : null, emailF, pwF,
+          isUp && guestData ? h('label', { class: 'auth-bring' }, bring, h('span', {}, 'Bring over the plan and pantry already on this device')) : null,
+          err,
+          h('button', { class: 'btn auth-submit', type: 'submit' }, isUp ? 'Create account' : 'Log in'),
+          h('p', { class: 'quiet auth-switch' }, isUp ? 'Already have an account? ' : 'New to Plan 2 Plate? ',
+            h('button', { type: 'button', class: 'linkish', onclick: () => { authMode = isUp ? 'login' : 'signup'; renderAuth(); } }, isUp ? 'Log in' : 'Create an account')))),
+      h('div', { class: 'auth-skip' },
+        h('button', { class: 'btn secondary', onclick: () => startSession({ guest: true }) }, 'Skip login (for testing)'),
+        h('p', { class: 'quiet' }, 'Prototype: accounts are saved on this device only, and each one keeps its own plan and pantry. Signing in on other devices comes with the full version.'))));
+  window.scrollTo(0, 0);
+}
+function accountCard() {
+  if (!session) return null;
+  return h('div', { class: 'card account-card' },
+    h('div', { class: 'grow' }, ...(session.guest
+      ? [h('b', {}, 'Testing without an account'), h('div', { class: 'quiet' }, 'Your plan and pantry are saved in this browser.')]
+      : [h('b', {}, 'Signed in as ' + session.name), h('div', { class: 'quiet' }, session.email)])),
+    h('button', { class: 'btn small secondary', onclick: signOut }, session.guest ? 'Sign up or log in' : 'Sign out'));
 }
 
 function renderPlan(main) {
@@ -3034,7 +3141,7 @@ function renderSetup(main) {
   const chips = (list, arr) => h('div', { class: 'row wrap' }, ...list.map(([id, label]) =>
     h('button', { class: 'chip' + (arr.includes(id) ? ' on' : ''), onclick: () => { const i = arr.indexOf(id); i >= 0 ? arr.splice(i, 1) : arr.push(id); save(); render(); } }, label)));
   main.append(
-    installCard() || '',
+    accountCard(), installCard() || '',
     h('h2', {}, 'Your household'),
     h('div', { class: 'card' }, h('h3', {}, 'Meals this week and who’s eating'),
       ...TYPES.map(([type, label]) => h('div', { style: 'margin:10px 0' },
