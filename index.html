@@ -2212,8 +2212,8 @@ function renderList(main) {
     h('div', { class: 'stats' },
       h('div', { class: 'card' }, h('div', { class: 'stat' }, money(L.cost + ex)), h('div', { class: 'label' }, 'This order')),
       h('div', { class: 'card' }, h('div', { class: 'stat' }, money(L.saved)), h('div', { class: 'label' }, 'Saved')),
-      h('div', { class: 'card' }, h('div', { class: 'stat' }, String(buy.length + state.extras.length)), h('div', { class: 'label' }, 'Items'))),
-    ...(ex > 0 ? [h('p', { class: 'quiet' }, 'Includes ' + money(ex) + ' of other items you added.')] : []),
+      h('div', { class: 'card' }, h('div', { class: 'stat' }, String(buy.length + orderExtras().length)), h('div', { class: 'label' }, 'Items'))),
+    ...(ex > 0 ? [h('p', { class: 'quiet' }, 'Includes ' + money(ex) + ' of grocery-list and other items.')] : []),
     h('div', { class: 'savebar' }, 'Savings: ', money(L.salePart), ' from this week’s sales, ', money(L.pantryPart), ' from food you already have' + (L.carriedValue > 0.5 ? ' (' + money(L.carriedValue) + ' of it from meals you skipped last week)' : '') + '.'));
   if (unmarked().length) {
     main.append(h('div', { class: 'card row' },
@@ -2223,12 +2223,13 @@ function renderList(main) {
     if (state.wrapAsked !== planSig()) setTimeout(() => openWrap(), 0);
   }
   if (state.groceryList.length) {
+    const inc = fromList(), all = state.groceryList.length;
     main.append(h('div', { class: 'card row' },
-      h('div', { class: 'grow' }, h('b', {}, '🛒 ' + state.groceryList.length + ' item' + (state.groceryList.length > 1 ? 's' : '') + ' on your grocery list'),
-        h('div', { class: 'quiet' }, 'Empty pantry items and things you added.')),
+      h('div', { class: 'grow' }, h('b', {}, '🛒 ' + (inc.length === all ? 'Your grocery list is in this order' : inc.length + ' of ' + all + ' grocery-list items in this order')),
+        h('div', { class: 'quiet' }, inc.length + ' item' + (inc.length === 1 ? '' : 's') + ' · ' + money(listTotal()) + '. Things you marked empty, staples that ran out and anything you added are included automatically. Tap Review to untick what you don’t need this time.')),
       h('button', { class: 'btn small', onclick: openRestock }, 'Review')));
-    if (state.restockAsked !== planSig() && !unmarked().length) setTimeout(openRestock, 0);
   } else main.append(h('p', {}, groceryButton()));
+  main.append(extrasSection(), h('h2', {}, 'For your meals'));
   let aisle = '';
   const t = h('table', { class: 'list' });
   for (const r of buy) {
@@ -2244,8 +2245,8 @@ function renderList(main) {
   main.append(t);
   const covered = L.rows.filter(r => r.packs === 0);
   if (covered.length) main.append(h('p', { class: 'quiet' }, 'Already covered by your pantry: ' + covered.map(r => r.p.name).join(', ') + '.'));
-  main.append(extrasSection(), orderSection());
-  const text = [orderSummary(), '', ...buy.map(r => `☐ ${r.p.name} × ${r.packs}`), ...state.extras.map(e => `☐ ${e.name} × ${e.qty}`)].join('\n');
+  main.append(orderSection());
+  const text = [orderSummary(), '', ...buy.map(r => `☐ ${r.p.name} × ${r.packs}`), ...orderExtras().map(e => `☐ ${e.name} × ${e.qty}`)].join('\n');
   main.append(
     h('h2', {}, 'Send to Save-On-Foods'),
     h('p', { class: 'quiet' }, 'In the full version this is one tap into the Save-On app. In the prototype, tap an item to find it on saveonfoods.com, or copy the list.'),
@@ -2254,7 +2255,7 @@ function renderList(main) {
       h('a', { class: 'btn small secondary', href: storeLink(r.p), target: '_blank', rel: 'noopener' }, 'Find')))),
     h('div', { class: 'row wrap' },
       h('button', { class: 'btn', onclick: async () => { try { await navigator.clipboard.writeText(text); toast('List copied'); } catch (e) { toast('Copy the list from the box below'); } } }, 'Copy list'),
-      h('button', { class: 'btn accent', onclick: () => { if (unmarked().length) { openWrap(); return; } if (state.groceryList.length && state.restockAsked !== planSig()) { openRestock(); return; } const why = orderProblem(); if (why) { toast(why); document.getElementById('orderCard')?.scrollIntoView({ behavior: 'smooth' }); return; } markOrdered(L); } }, 'I placed the order')),
+      h('button', { class: 'btn accent', onclick: () => { if (unmarked().length) { openWrap(); return; } const why = orderProblem(); if (why) { toast(why); document.getElementById('orderCard')?.scrollIntoView({ behavior: 'smooth' }); return; } markOrdered(L); } }, 'I placed the order')),
     h('textarea', { class: 'copy', readonly: true }, text));
 }
 function markOrdered(L) {
@@ -2263,7 +2264,8 @@ function markOrdered(L) {
   for (const m of (state.cooking && state.cooking.meals) || []) if (!m.done && !m.skipped && RMAP[m.rid]) { cookMeal(m); assumed++; }
   // Everything bought goes into the pantry. Each recipe takes its share out when it's cooked.
   for (const r of L.rows) if (r.packs > 0) addPantry(r.p.id, r.packs * r.p.size, 'order');
-  for (const e of state.extras) {
+  const listed = fromList();
+  for (const e of orderExtras()) {
     const c = BY_SKU[e.sku];
     const pid = e.pid || (c && c[7] && PMAP[c[7]] ? c[7] : null);
     const size = e.size || (pid && c ? fitSize(c, PMAP[pid].unit, PMAP[pid].size) : null);
@@ -2272,6 +2274,8 @@ function markOrdered(L) {
   }
   const ex = extrasTotal();
   state.extras = [];
+  state.groceryList = state.groceryList.filter(g => !listed.includes(g)); // ordered items leave the list
+  for (const g of state.groceryList) g.skip = false; // unticked ones come back ticked next time
   const fulfil = orderSummary();
   state.order.date = ''; state.order.window = ''; // keep pickup/delivery choice and address for next week
   state.history.push({ date: today(), fulfil, cost: L.cost + ex, saved: L.saved, salePart: L.salePart, pantryPart: L.pantryPart, reused: L.carriedValue, meals: state.plan.length });
@@ -2302,7 +2306,11 @@ function openBrands(pid) {
 }
 
 // ---------- other Save-On items added to the order ----------
-const extrasTotal = () => state.extras.reduce((t, e) => t + e.qty * (e.sale ?? e.price), 0);
+// Grocery-list items go into every order automatically unless unticked in Review.
+const fromList = () => state.groceryList.filter(g => !g.skip);
+const orderExtras = () => [...state.extras, ...fromList()];
+const listTotal = () => fromList().reduce((t, e) => t + e.qty * (e.sale ?? e.price), 0);
+const extrasTotal = () => orderExtras().reduce((t, e) => t + e.qty * (e.sale ?? e.price), 0);
 function extrasSection() {
   const box = h('div', { class: 'card', id: 'extrasCard' });
   const results = h('div', { class: 'results' });
@@ -2319,7 +2327,7 @@ function extrasSection() {
         save(); render(); toast('Added ' + shortName(c[1]));
       } }, h('span', {}, c[1]), h('span', { class: 'quiet nowrap' }, money(c[6] ?? c[5]) + (c[6] != null ? ' sale' : '')))) : [h('p', { class: 'quiet' }, 'No match. Try a shorter word.')]));
     } });
-  box.append(h('h3', {}, 'Anything else from Save-On?'), h('p', { class: 'quiet' }, 'Add household items, snacks, drinks or anything else to this order.'), search, results);
+  box.append(h('h3', {}, 'Add other items'), h('p', { class: 'quiet' }, 'Household items, snacks, drinks or anything else from Save-On, just for this order.'), search, results);
   for (const e of state.extras) {
     box.append(h('div', { class: 'row extra' },
       h('div', { class: 'grow' }, e.name, e.sale != null ? h('div', {}, h('span', { class: 'tag sale' }, 'Sale ' + money(e.sale) + ' (reg. ' + money(e.price) + ')')) : null),
@@ -2418,7 +2426,7 @@ function openGroceryList() {
       g.qty > 1 ? h('span', { class: 'quiet' }, '× ' + g.qty) : null,
       h('button', { class: 'btn small secondary', title: 'Remove', onclick: () => { state.groceryList = state.groceryList.filter(x => x !== g); save(); draw(); } }, '✕')));
     openSheet(h('h2', {}, '🛒 Grocery list'),
-      h('p', { class: 'quiet' }, 'Anything you mark empty, staples that run out while cooking, and anything you add here. When you place your next order, P2P asks which of these to add.'),
+      h('p', { class: 'quiet' }, 'Anything you mark empty, staples that run out while cooking, and anything you add here. They’re added to your next order automatically; untick any you don’t need on the List tab.'),
       catalogSearch(c => { addToGroceryList(groceryFromCatalog(c, 'added')); save(); draw(); toast('Added ' + shortName(c[1])); }, 'Add an item: coffee, paper towels, milk…'),
       ...(rows.length ? rows : [h('p', { class: 'muted' }, 'Your grocery list is empty.')]),
       h('div', { class: 'row', style: 'margin-top:12px' }, h('button', { class: 'btn', onclick: () => { closeSheet(); render(); } }, 'Done')));
@@ -2428,12 +2436,12 @@ function openGroceryList() {
 const planSig = () => state.plan.map(m => m.rid).join(',');
 // Ask which grocery-list items to add to this order. Everything starts ticked.
 function openRestock() {
-  state.restockAsked = planSig(); save();
-  const picked = new Set(state.groceryList);
   const L = computeList(), inMeals = new Set(L.rows.filter(r => r.packs > 0).map(r => r.p.id));
   const boxes = [];
+  const total = h('p', { class: 'savebar' });
+  const count = () => { const inc = fromList(); total.textContent = inc.length + ' of ' + state.groceryList.length + ' items in this order · ' + money(listTotal()); };
   const list = h('div', {}, ...state.groceryList.map(g => {
-    const cb = h('input', { type: 'checkbox', checked: true, onchange: e => { e.target.checked ? picked.add(g) : picked.delete(g); count(); } });
+    const cb = h('input', { type: 'checkbox', checked: !g.skip, onchange: e => { g.skip = !e.target.checked; save(); count(); } });
     boxes.push([cb, g]);
     return h('label', { class: 'card row check' }, cb,
       h('div', { class: 'grow' }, h('b', {}, g.name),
@@ -2441,24 +2449,14 @@ function openRestock() {
           g.pid && inMeals.has(g.pid) ? h('span', { class: 'tag lock' }, 'Also in this week’s meals') : null)),
       h('span', { class: 'num nowrap' }, (g.qty > 1 ? g.qty + ' × ' : '') + money(g.sale ?? g.price)));
   }));
-  const addBtn = h('button', { class: 'btn accent' });
-  const count = () => { addBtn.textContent = picked.size ? 'Add ' + picked.size + ' to my order' : 'Add nothing'; };
-  const setAll = on => { for (const [cb, g] of boxes) { cb.checked = on; on ? picked.add(g) : picked.delete(g); } count(); };
-  addBtn.onclick = () => {
-    for (const g of picked) {
-      const have = state.extras.find(e => e.sku === g.sku);
-      if (have) have.qty += g.qty; else state.extras.push({ sku: g.sku, name: g.name, price: g.price, sale: g.sale, qty: g.qty, pid: g.pid, size: g.size });
-    }
-    state.groceryList = state.groceryList.filter(g => !picked.has(g));
-    save(); closeSheet(); render(); if (picked.size) toast('Added ' + picked.size + (picked.size > 1 ? ' items' : ' item') + ' to this order');
-    setTimeout(() => document.getElementById('extrasCard')?.scrollIntoView({ behavior: 'smooth' }), 50);
-  };
+  const setAll = on => { for (const [cb, g] of boxes) { cb.checked = on; g.skip = !on; } save(); count(); };
   count();
-  openSheet(h('h2', {}, 'Add your grocery list to this order?'),
-    h('p', { class: 'quiet' }, 'Untick anything you don’t want this time. Unticked items stay on your list for next time.'),
+  openSheet(h('h2', {}, 'Grocery list in this order'),
+    h('p', { class: 'quiet' }, 'Everything ticked is added to this order. Untick anything you don’t need this time: it stays on your grocery list for the next order.'),
     h('div', { class: 'row' }, h('button', { class: 'btn small secondary', onclick: () => setAll(true) }, 'Select all'), h('button', { class: 'btn small secondary', onclick: () => setAll(false) }, 'Deselect all')),
-    list,
-    h('div', { class: 'row', style: 'margin-top:12px' }, addBtn, h('button', { class: 'btn secondary', onclick: () => { closeSheet(); render(); } }, 'Not now')));
+    list, total,
+    h('div', { class: 'row', style: 'margin-top:12px' }, h('button', { class: 'btn', onclick: () => { closeSheet(); render(); } }, 'Done'),
+      h('button', { class: 'btn secondary', onclick: () => { closeSheet(); openGroceryList(); } }, 'Add more to the list')));
 }
 
 // ---------- pickup or delivery ----------
