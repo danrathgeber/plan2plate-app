@@ -452,6 +452,12 @@ header.top.branded .week { grid-area: week; justify-self: end; text-align: right
   #app > header.top.branded.no-logo { grid-template-columns: 1fr auto; grid-template-areas: "text week"; }
   header.top.branded .brandname { margin-top: 4px; }
 }
+.place-top { margin: 10px 0 4px; }
+.place-btn { font-size: 16px; padding: 12px 20px; }
+.place-top .place-btn { width: 100%; }
+@media (min-width: 900px) { .place-top .place-btn { width: auto; } }
+.place-card .place-btn { width: 100%; margin-top: 4px; }
+@media (min-width: 900px) { .place-card .place-btn { width: auto; } }
 
 </style>
 </head>
@@ -2620,6 +2626,7 @@ function renderList(main) {
       h('div', { class: 'card' }, h('div', { class: 'stat' }, money(L.saved)), h('div', { class: 'label' }, 'Saved')),
       h('div', { class: 'card' }, h('div', { class: 'stat' }, String(buy.length + orderExtras().length)), h('div', { class: 'label' }, 'Items'))),
     ...(ex > 0 ? [h('p', { class: 'quiet' }, 'Includes ' + money(ex) + ' of grocery-list and other items.')] : []),
+    h('div', { class: 'row place-top' }, h('button', { class: 'btn accent place-btn', onclick: () => tryPlaceOrder(L) }, '🛒 Place order · ' + money(L.cost + ex))),
     ...(SHORT.length ? [shortCard(SHORT)] : []),
     h('div', { class: 'savebar' }, 'Savings: ', money(L.salePart), ' from this week’s sales, ', money(L.pantryPart), ' from fresh food you already have' + (L.carriedValue > 0.5 ? ' (including meals you skipped last week)' : '') + '.' + (L.shelfPart > 0.5 ? ' Shelf-stable pantry food (' + money(L.shelfPart) + ') is used too but not counted, since it keeps.' : '')));
   if (unmarked().length) {
@@ -2673,17 +2680,11 @@ function renderList(main) {
   }
   main.append(t);
   main.append(orderSection());
-  const text = [orderSummary(), '', ...buy.map(r => `☐ ${r.p.name} × ${r.packs}`), ...orderExtras().map(e => `☐ ${e.name} × ${e.qty}`)].join('\n');
   main.append(
-    h('h2', {}, 'Send to Save-On-Foods'),
-    h('p', { class: 'quiet' }, 'In the full version this is one tap into the Save-On app. In the prototype, tap an item to find it on saveonfoods.com, or copy the list.'),
-    h('div', { class: 'card' }, ...buy.map(r => h('div', { class: 'row', style: 'justify-content:space-between;padding:4px 0' },
-      h('span', {}, r.p.name + ' × ' + r.packs),
-      h('a', { class: 'btn small secondary', href: storeLink(r.p), target: '_blank', rel: 'noopener' }, 'Find')))),
-    h('div', { class: 'row wrap' },
-      h('button', { class: 'btn', onclick: async () => { try { await navigator.clipboard.writeText(text); toast('List copied'); } catch (e) { toast('Copy the list from the box below'); } } }, 'Copy list'),
-      h('button', { class: 'btn accent', onclick: () => { if (unmarked().length) { openWrap(); return; } const why = orderProblem(); if (why) { toast(why); document.getElementById('orderCard')?.scrollIntoView({ behavior: 'smooth' }); return; } const S = shortfalls(L); if (S.length) { openShortWarning(S, L); return; } markOrdered(L); } }, 'I placed the order')),
-    h('textarea', { class: 'copy', readonly: true }, text));
+    h('div', { class: 'card place-card' },
+      h('h3', {}, 'Ready to order?'),
+      h('p', { class: 'quiet' }, 'Place order sends this list to Claude, which fills your Save-On-Foods cart and stops for you to check the total and pay.'),
+      h('button', { class: 'btn accent place-btn', onclick: () => tryPlaceOrder(L) }, '🛒 Place order · ' + money(L.cost + extrasTotal()))));
 }
 // Ingredients where the pantry + this order (meal items, grocery list, other items) come up short of
 // what the week's recipes need, e.g. after unticking or lowering a quantity.
@@ -2724,7 +2725,95 @@ function openShortWarning(S, L) {
     h('div', { class: 'short-list' }, ...S.map(x => h('button', { class: 'short-item', onclick: () => jumpToRow(x.r.p.id) }, h('span', { class: 'grow' }, shortLabel(x)), h('span', { class: 'short-go' }, 'Go to item ›')))),
     h('div', { class: 'row wrap', style: 'margin-top:14px' },
       h('button', { class: 'btn', onclick: () => jumpToRow(S[0].r.p.id) }, 'Fix it'),
-      h('button', { class: 'btn secondary', onclick: () => { closeSheet(); markOrdered(L); } }, 'Order anyway')));
+      h('button', { class: 'btn secondary', onclick: () => { closeSheet(); placeOrder(L); } }, 'Order anyway')));
+}
+// ---------- place order: hand the list to Claude ----------
+// In the Claude-hosted app the order is saved to the artifact's database ("orders" collection), where
+// Claude can read it and fill the Save-On-Foods cart. Elsewhere it's copied for pasting into Claude.
+let dbPromise = null;
+function getDb() {
+  if (!dbPromise) dbPromise = (window.claude && typeof window.claude.use === 'function') ? window.claude.use('db').catch(() => null) : Promise.resolve(null);
+  return dbPromise;
+}
+const searchUrl = name => 'https://www.saveonfoods.com/sm/pickup/rsid/5545/results?q=' + encodeURIComponent(name.replace(/^[^-]+ - /, '').replace(/\s*[,(].*$/, ''));
+function buildOrder(L) {
+  const o = state.order, w = WINDOWS.find(x => x[0] === o.window);
+  const id = 'P2P-' + localISO(new Date()).replace(/-/g, '') + '-' + Math.random().toString(36).slice(2, 6).toUpperCase();
+  const line = (name, sku, qty, price, sale, source, extra) => {
+    const each = sale != null && sale < price ? sale : price;
+    return Object.assign({ name, sku: sku || null, qty, unitPrice: Math.round(each * 100) / 100, regularPrice: price, onSale: sale != null && sale < price,
+      lineTotal: Math.round(each * qty * 100) / 100, source, searchUrl: searchUrl(name) }, extra || {});
+  };
+  const items = [];
+  for (const r of L.rows) if (r.packs > 0) items.push(line(r.p.name, r.p.sku, r.packs, r.p.price, r.p.sale, 'meals', { aisle: r.p.aisle, neededFor: state.plan.map(m => RMAP[m.rid]).filter(rc => rc && rc.ing.some(([pid]) => pid === r.p.id)).map(rc => rc.name), substitute: 'Same size, any brand, if this one is out' }));
+  for (const e of orderExtras()) items.push(line(e.name, e.sku, e.qty, e.price, e.sale, e.reason ? 'grocery list' : 'added item', { substitute: 'Ask first' }));
+  const total = items.reduce((t, x) => t + x.lineTotal, 0);
+  const fulfilment = { method: o.method, date: o.date, window: w ? w[1] + ' (' + w[2] + ')' : '', store: STORE_ADDR, summary: orderSummary() };
+  if (o.method === 'delivery') fulfilment.address = Object.assign({}, o.address);
+  const rec = {
+    id, status: 'new', createdAt: new Date().toISOString(),
+    customer: session && !session.guest ? { name: session.name, email: session.email } : { name: 'Test user (skipped login)' },
+    store: { name: 'Save-On-Foods Brighton', address: STORE_ADDR, website: 'https://www.saveonfoods.com', storeId: '5545' },
+    fulfilment, items,
+    totals: { itemCount: items.length, units: items.reduce((t, x) => t + x.qty, 0), estimatedTotal: Math.round(total * 100) / 100, saved: Math.round(L.saved * 100) / 100 },
+    meals: state.plan.map(m => RMAP[m.rid] ? RMAP[m.rid].name : m.rid),
+    instructions: [
+      'Open saveonfoods.com and make sure the store is Save-On-Foods Brighton (store 5545).',
+      'For each item, search the name (or open searchUrl), match the SKU when shown, and add qty to the cart.',
+      'If an item is out of stock: meal items may be swapped for the same size in another brand; ask before swapping anything else.',
+      'Choose ' + fulfilment.summary + '.',
+      'Stop at checkout and show the user the cart and total. Only the user confirms and pays.',
+    ],
+  };
+  rec.claudeText = orderText(rec);
+  return rec;
+}
+function orderText(rec) {
+  const f = rec.fulfilment;
+  return ['Plan 2 Plate order ' + rec.id + ' for ' + rec.customer.name,
+    'Store: ' + rec.store.address + ' (saveonfoods.com store ' + rec.store.storeId + ')',
+    'When: ' + f.summary,
+    'Estimated total: ' + money(rec.totals.estimatedTotal) + ' for ' + rec.totals.itemCount + ' items',
+    '',
+    'Items (qty × name · SKU · price):',
+    ...rec.items.map((x, i) => (i + 1) + '. ' + x.qty + ' × ' + x.name + (x.sku ? ' · SKU ' + x.sku : '') + ' · ' + money(x.lineTotal) + (x.onSale ? ' (sale)' : '') + ' · ' + x.source),
+    '',
+    'Instructions:', ...rec.instructions.map(t => '- ' + t)].join('\n');
+}
+async function sendOrder(rec) {
+  const db = await getDb();
+  if (!db) return false;
+  try { await db.doc('orders/' + rec.id).set(rec); return true; } catch (e) { return false; }
+}
+function placeOrder(L) {
+  const rec = buildOrder(L);
+  state.orders = (state.orders || []).concat({ id: rec.id, createdAt: rec.createdAt, text: rec.claudeText, sent: false }).slice(-10);
+  markOrdered(L);
+  const mine = state.orders[state.orders.length - 1];
+  sendOrder(rec).then(ok => {
+    mine.sent = ok; save();
+    if (ok) toast('Order ' + rec.id + ' sent to Claude');
+    openOrderSent(rec, ok);
+  });
+}
+function openOrderSent(rec, ok) {
+  const box = h('textarea', { class: 'copy', readonly: true }, rec.claudeText);
+  openSheet(h('h2', {}, ok ? '✅ Order sent to Claude' : '✅ Order ready for Claude'),
+    h('p', { class: 'quiet' }, ok
+      ? 'Order ' + rec.id + ' is saved where Claude can read it. Ask Claude to “submit my Plan 2 Plate order” and it will fill your Save-On-Foods cart, then stop for you to check the total and pay.'
+      : 'Copy the order below and paste it into a chat with Claude. Claude will fill your Save-On-Foods cart, then stop for you to check the total and pay.'),
+    h('div', { class: 'row wrap', style: 'margin:10px 0' },
+      h('button', { class: 'btn', onclick: async () => { try { await navigator.clipboard.writeText(rec.claudeText); toast('Order copied'); } catch (e) { box.select(); toast('Select the text and copy it'); } } }, ok ? 'Copy order' : 'Copy order for Claude'),
+      h('button', { class: 'btn secondary', onclick: () => closeSheet() }, 'Done')),
+    box);
+}
+function tryPlaceOrder(L) {
+  if (unmarked().length) { openWrap(); return; }
+  const why = orderProblem();
+  if (why) { toast(why); document.getElementById('orderCard')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
+  const S = shortfalls(L);
+  if (S.length) { openShortWarning(S, L); return; }
+  placeOrder(L);
 }
 function markOrdered(L) {
   // Meals from the last order that weren't marked are taken as cooked.
