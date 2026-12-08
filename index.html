@@ -182,6 +182,9 @@ label.check input[type=checkbox] { width: 22px; height: 22px; accent-color: var(
 .amount-picker .slider { flex: 1; }
 .pct-box { display: flex; align-items: center; gap: 4px; font-weight: 600; }
 .pct-box input.pct-num { width: 76px; font-size: 16px; text-align: right; padding: 8px; }
+.lockbtn { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; }
+.lockbtn .lockico { display: inline-flex; line-height: 0; }
+.lockbtn.on { background: var(--accent, #A8501A); color: #fff; border-color: transparent; }
 
 </style>
 </head>
@@ -1847,6 +1850,9 @@ const root = () => document.getElementById('app');
 // ---------- logo and icons (inline SVG, original artwork) ----------
 function svg(markup, cls) { const el = document.createElement('span'); el.className = cls || 'ico'; el.innerHTML = markup; return el; }
 // Plan 2 Plate mark: a plate with a check (planned) and a fresh leaf.
+// Lock icons for the meal lock toggle: open when the meal can be replaced, closed when it's kept.
+const LOCK_OPEN = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4.5" y="10.5" width="15" height="10" rx="2.2"/><path d="M8 10.5V7a4 4 0 0 1 7.6-1.7"/></svg>';
+const LOCK_CLOSED = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4.5" y="10.5" width="15" height="10" rx="2.2" fill="currentColor"/><path d="M8 10.5V7a4 4 0 0 1 8 0v3.5"/></svg>';
 const LOGO_MARK = '<svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="22" fill="#F7F5EF"/><circle cx="24" cy="24" r="15.5" fill="none" stroke="#1F3B2D" stroke-opacity=".16" stroke-width="2"/>'
   + '<path d="M27.5 12.5c6.5 1.6 8.7 7.4 6.8 12.6-5.2-.4-9.6-3.6-10.4-8.6 1.1-1.7 2.2-3 3.6-4z" fill="#5E9C62"/><path d="M27.6 13.8c.9 3.4 2.9 6.6 5.9 9.6" stroke="#E6EDE4" stroke-width="1.2" fill="none" stroke-linecap="round"/>'
   + '<path d="M15.5 25.5l5.2 5.2 9.8-10.4" fill="none" stroke="#A8501A" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
@@ -1887,7 +1893,7 @@ function renderPlan(main) {
   if (!state.setupDone) { main.append(h('p', { class: 'muted' }, 'Start in Setup to tell P2P about your household.')); return; }
   main.append(
     h('h2', {}, 'This week’s meals'),
-    h('p', { class: 'quiet' }, 'Built from your settings, pantry and this week’s sales. Lock (🔒) the meals you like, then Regenerate to replace the rest, or Swap one meal at a time.'),
+    h('p', { class: 'quiet' }, 'Built from your settings, pantry and this week’s sales. Lock the meals you like, then Regenerate to replace the rest, or Swap one meal at a time.'),
     h('div', { class: 'row wrap' },
       h('button', { class: 'btn', onclick: () => { buildPlan({ regen: true }); save(); render(); toast(state.plan.some(m => m.locked) ? 'New meals for everything not locked' : 'New plan built'); } }, state.plan.length ? '↻ Regenerate' : state.cooking && state.cooking.meals.length ? 'Plan next week' : 'Build my plan'),
       h('button', { class: 'btn secondary', onclick: () => openPicker() }, '+ Add a meal')));
@@ -1923,7 +1929,7 @@ function renderPlan(main) {
             m.carried ? h('span', { class: 'tag sale' }, '♻️ From last week · uses food you have') : m.locked ? h('span', { class: 'tag lock' }, 'Locked') : null,
             state.ratings[r.id] > 0 ? h('span', { class: 'tag' }, '👍 Family favourite') : null)),
         h('div', { class: 'row' },
-          h('button', { class: 'btn small ' + (m.locked ? '' : 'secondary'), title: m.locked ? 'Unlock' : 'Lock (keep when regenerating)', 'aria-pressed': m.locked ? 'true' : 'false', onclick: () => { m.locked = !m.locked; save(); render(); } }, '🔒'),
+          h('button', { class: 'btn small lockbtn ' + (m.locked ? 'on' : 'secondary'), title: m.locked ? 'Locked: kept when you regenerate. Tap to unlock.' : 'Unlocked: tap to keep this meal when you regenerate', 'aria-label': m.locked ? 'Unlock meal' : 'Lock meal', 'aria-pressed': m.locked ? 'true' : 'false', onclick: () => { m.locked = !m.locked; save(); render(); } }, svg(m.locked ? LOCK_CLOSED : LOCK_OPEN, 'lockico')),
           h('button', { class: 'btn small secondary', onclick: () => openSwap(m) }, 'Swap'),
           h('button', { class: 'btn small secondary', title: 'Remove', onclick: () => { state.plan = state.plan.filter(x => x !== m); save(); render(); } }, '✕'))));
     }
