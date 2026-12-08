@@ -1956,7 +1956,7 @@ function renderPantry(main) {
     const row = h('div', { class: 'card pantry-row' },
       h('div', { class: 'grow' },
         h('b', {}, name),
-        h('div', { class: 'quiet' }, 'About ' + fmtQty(qty, p.unit) + (p.unit === 'each' ? (qty === 1 ? ' left' : ' left') : ' left') + (packs >= 1.05 ? ' · ' + (Math.round(packs * 10) / 10) + ' packs' : packs < 0.98 ? ' · ' + Math.round(packs * 100) + '% of a pack' : '')),
+        h('div', { class: 'quiet' }, 'About ' + fmtQty(qty, p.unit) + ' left' + (p.unit === 'each' && pk === 1 ? '' : packs >= 1.05 ? ' · ' + (Math.round(packs * 10) / 10) + ' packs' : packs < 0.98 ? ' · ' + Math.round(packs * 100) + '% of a pack' : '')),
         bar(packs),
         h('div', {}, old[pid] ? h('span', { class: 'tag warn' }, 'Likely expired') : soon.has(pid) ? h('span', { class: 'tag warn' }, 'Use soon') : null,
           res > 0 ? h('span', { class: 'tag lock' }, fmtQty(res, p.unit) + ' for this week’s meals') : null)),
@@ -2015,8 +2015,8 @@ function openAmount(pid, other) {
     save(); closeSheet(); render(); toast(v > 1e-6 ? 'Updated' : 'Marked empty. Added to your grocery list.');
   };
   openSheet(h('h2', {}, pid ? nameOfPid(pid) : other.name),
-    h('p', { class: 'quiet' }, 'P2P estimates about ' + (pid ? fmtQty(cur, p.unit) + (p.unit === 'each' ? '' : '') : Math.round(cur * 100) + '% of a pack') + ' left' + (pid ? ' (one pack is ' + fmtQty(pk, p.unit) + (p.unit === 'each' ? '' : '') + ')' : '') + '. How much is really there?'),
-    pid ? chips : h('div', { class: 'row wrap' }, ...[[1, 'Full'], [0.75, '¾'], [0.5, '½'], [0.25, '¼']].map(([fr, l]) => h('button', { class: 'chip', onclick: () => { qty.value = String(fr); } }, l))),
+    h('p', { class: 'quiet' }, 'P2P estimates about ' + (pid ? fmtQty(cur, p.unit) + (p.unit === 'each' ? '' : '') : Math.round(cur * 100) + '% of a pack') + ' left' + (pid && !(p.unit === 'each' && pk === 1) ? ' (one pack is ' + fmtQty(pk, p.unit) + ')' : '') + '. How much is really there?'),
+    pid && p.unit === 'each' && pk === 1 ? h('div', { class: 'row wrap' }, ...[1, 2, 3, 4, 6].map(n => h('button', { class: 'chip', onclick: () => { qty.value = String(n); } }, String(n)))) : pid ? chips : h('div', { class: 'row wrap' }, ...[[1, 'Full'], [0.75, '¾'], [0.5, '½'], [0.25, '¼']].map(([fr, l]) => h('button', { class: 'chip', onclick: () => { qty.value = String(fr); } }, l))),
     h('div', { class: 'row' }, h('label', { class: 'field grow' }, pid ? 'Exact amount' : 'Packs left (1 = full)', qty), h('span', { class: 'quiet' }, pid ? unitLabel : '')),
     h('div', { class: 'row', style: 'margin-top:12px' },
       h('button', { class: 'btn', onclick: saveIt }, 'Save'),
