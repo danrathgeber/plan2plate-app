@@ -381,6 +381,20 @@ input[type=checkbox] { accent-color: var(--brand-dark); }
 .toast-undo { background: none; border: 0; color: #7FE0A2; font-weight: 800; font-size: 14px; cursor: pointer; padding: 4px 2px; }
 .have-btn.inline { display: inline-flex; width: 24px; height: 24px; vertical-align: -7px; cursor: default; }
 .have-btn.inline svg { width: 14px; height: 14px; }
+/* not enough for the recipes */
+.short-card { border: 2px solid #E8A33D; background: #FFF8EC; }
+.short-head { display: flex; gap: 10px; align-items: flex-start; }
+.short-ico { font-size: 22px; line-height: 1.2; }
+.short-card h3 { margin: 0 0 2px; color: #8A4B00; }
+.short-list { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.short-item { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; background: #fff; border: 1px solid #F0CF96; border-radius: 12px; padding: 10px 12px; font: inherit; font-size: 15px; color: #4A2C00; cursor: pointer; }
+.short-item:hover { background: #FFF1D6; }
+.short-go { color: #A25A00; font-weight: 700; font-size: 13px; white-space: nowrap; }
+.short-txt { color: #A25A00; font-weight: 700; }
+.order-row.short { background: #FFF8EC; box-shadow: inset 3px 0 0 #E8A33D; }
+@keyframes rowflash { 0%, 100% { background: transparent; } 20%, 60% { background: #FFE3A8; } }
+.order-row.flash { animation: rowflash 1.3s ease 2; }
+.order-row.short.flash { animation: rowflash 1.3s ease 2; }
 
 </style>
 </head>
@@ -2443,14 +2457,14 @@ function renderList(main) {
   const L = computeList();
   const buy = L.rows.filter(r => r.packs > 0);
   const ex = extrasTotal();
-  const removed = L.rows.filter(r => r.off).length;
+  const SHORT = shortfalls(L), SHORT_SET = new Map(SHORT.map(x => [x.r.p.id, x.short]));
   main.append(h('h2', {}, 'Shopping list'),
     h('div', { class: 'stats' },
       h('div', { class: 'card' }, h('div', { class: 'stat' }, money(L.cost + ex)), h('div', { class: 'label' }, 'This order')),
       h('div', { class: 'card' }, h('div', { class: 'stat' }, money(L.saved)), h('div', { class: 'label' }, 'Saved')),
       h('div', { class: 'card' }, h('div', { class: 'stat' }, String(buy.length + orderExtras().length)), h('div', { class: 'label' }, 'Items'))),
     ...(ex > 0 ? [h('p', { class: 'quiet' }, 'Includes ' + money(ex) + ' of grocery-list and other items.')] : []),
-    ...(removed ? [h('p', { class: 'quiet' }, removed + ' meal ingredient' + (removed > 1 ? 's' : '') + ' unticked: make sure you have them before cooking.')] : []),
+    ...(SHORT.length ? [shortCard(SHORT)] : []),
     h('div', { class: 'savebar' }, 'Savings: ', money(L.salePart), ' from this week’s sales, ', money(L.pantryPart), ' from fresh food you already have' + (L.carriedValue > 0.5 ? ' (including meals you skipped last week)' : '') + '.' + (L.shelfPart > 0.5 ? ' Shelf-stable pantry food (' + money(L.shelfPart) + ') is used too but not counted, since it keeps.' : '')));
   if (unmarked().length) {
     main.append(h('div', { class: 'card row' },
@@ -2489,8 +2503,9 @@ function renderList(main) {
       CATALOG && !r.off ? h('button', { class: 'linkish', onclick: () => openBrands(r.p.id) }, 'Other brands') : null,
       r.off ? h('span', {}, 'Not in this order · meals need ' + r.planPacks + ' · ', h('button', { class: 'linkish', onclick: () => setAdj(r.p.id, backAdj()) }, 'Add back')) : null,
     ].filter(Boolean);
+    if (SHORT_SET.has(r.p.id)) meta.unshift(h('span', { class: 'short-txt' }, '⚠️ Short ' + fmtQty(SHORT_SET.get(r.p.id), r.p.unit) + ' for your meals'));
     const metaEl = h('div', { class: 'order-meta' }); meta.forEach((m, i) => { if (i) metaEl.append(' · '); metaEl.append(m); });
-    t.append(h('div', { class: 'order-row compact' + (r.off ? ' off' : '') },
+    t.append(h('div', { class: 'order-row compact' + (r.off ? ' off' : '') + (SHORT_SET.has(r.p.id) ? ' short' : ''), id: 'row-' + r.p.id },
       h('label', { class: 'order-check' }, cb),
       h('div', { class: 'grow' }, h('div', { class: 'order-name' }, prodName), metaEl),
       h('div', { class: 'order-side' },
@@ -2509,8 +2524,49 @@ function renderList(main) {
       h('a', { class: 'btn small secondary', href: storeLink(r.p), target: '_blank', rel: 'noopener' }, 'Find')))),
     h('div', { class: 'row wrap' },
       h('button', { class: 'btn', onclick: async () => { try { await navigator.clipboard.writeText(text); toast('List copied'); } catch (e) { toast('Copy the list from the box below'); } } }, 'Copy list'),
-      h('button', { class: 'btn accent', onclick: () => { if (unmarked().length) { openWrap(); return; } const why = orderProblem(); if (why) { toast(why); document.getElementById('orderCard')?.scrollIntoView({ behavior: 'smooth' }); return; } markOrdered(L); } }, 'I placed the order')),
+      h('button', { class: 'btn accent', onclick: () => { if (unmarked().length) { openWrap(); return; } const why = orderProblem(); if (why) { toast(why); document.getElementById('orderCard')?.scrollIntoView({ behavior: 'smooth' }); return; } const S = shortfalls(L); if (S.length) { openShortWarning(S, L); return; } markOrdered(L); } }, 'I placed the order')),
     h('textarea', { class: 'copy', readonly: true }, text));
+}
+// Ingredients where the pantry + this order (meal items, grocery list, other items) come up short of
+// what the week's recipes need, e.g. after unticking or lowering a quantity.
+function shortfalls(L) {
+  const extra = {};
+  for (const e of orderExtras()) if (e.pid && e.size) extra[e.pid] = (extra[e.pid] || 0) + e.qty * e.size;
+  const out = [];
+  for (const r of L.rows) {
+    const covered = r.fromPantry + (r.off ? 0 : r.packs) * r.p.size + (extra[r.p.id] || 0);
+    const short = r.need - covered;
+    if (short > Math.max(1e-6, r.need * 0.02)) out.push({ r, short });
+  }
+  return out;
+}
+// Scroll to an item's row on the List tab and flash it.
+function jumpToRow(pid) {
+  if (document.getElementById('sheet')) closeSheet();
+  if (tab !== 'list') { tab = 'list'; render(); }
+  setTimeout(() => {
+    const el = document.getElementById('row-' + pid);
+    if (!el) return;
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash');
+    setTimeout(() => el.classList.remove('flash'), 2600);
+  }, 60);
+}
+const shortLabel = x => nameOfPid(x.r.p.id) + ': short ' + fmtQty(x.short, x.r.p.unit);
+function shortCard(S) {
+  return h('div', { class: 'card short-card', id: 'shortCard', role: 'alert' },
+    h('div', { class: 'short-head' }, h('span', { class: 'short-ico' }, '⚠️'),
+      h('div', { class: 'grow' }, h('h3', {}, 'Not enough for your recipes'),
+        h('p', { class: 'quiet' }, S.length === 1 ? 'This item' : 'These items', ' won’t cover what this week’s meals need, counting your pantry, grocery list and order. Tap one to go to it.'))),
+    h('div', { class: 'short-list' }, ...S.map(x => h('button', { class: 'short-item', onclick: () => jumpToRow(x.r.p.id) }, h('span', { class: 'grow' }, shortLabel(x)), h('span', { class: 'short-go' }, 'Go to item ›')))));
+}
+function openShortWarning(S, L) {
+  openSheet(h('h2', {}, '⚠️ Not enough for your recipes'),
+    h('p', { class: 'quiet' }, 'Your pantry and this order don’t cover everything this week’s meals need. Fix the items below, or order anyway if you’ll get them somewhere else.'),
+    h('div', { class: 'short-list' }, ...S.map(x => h('button', { class: 'short-item', onclick: () => jumpToRow(x.r.p.id) }, h('span', { class: 'grow' }, shortLabel(x)), h('span', { class: 'short-go' }, 'Go to item ›')))),
+    h('div', { class: 'row wrap', style: 'margin-top:14px' },
+      h('button', { class: 'btn', onclick: () => jumpToRow(S[0].r.p.id) }, 'Fix it'),
+      h('button', { class: 'btn secondary', onclick: () => { closeSheet(); markOrdered(L); } }, 'Order anyway')));
 }
 function markOrdered(L) {
   // Meals from the last order that weren't marked are taken as cooked.

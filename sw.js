@@ -1,7 +1,7 @@
 // Plan 2 Plate service worker: lets the app install on a phone and open without a connection.
 // The app page and price catalogue are fetched fresh when online (so weekly prices show up),
 // and served from the cache when offline. Recipe photos are cached as they're seen.
-const CACHE = 'p2p-v14';
+const CACHE = 'p2p-v15';
 const CORE = ['./', './index.html', './catalog.json', './manifest.webmanifest', './icons/p2p-app-icon-192.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(CORE)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
