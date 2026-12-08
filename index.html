@@ -2319,7 +2319,7 @@ function renderList(main) {
       h('label', { class: 'order-check' }, cb),
       h('div', { class: 'grow' }, h('div', { class: 'order-name' }, prodName), metaEl),
       h('div', { class: 'order-side' },
-        r.off ? null : qtyControl(r.packs, v => setAdj(r.p.id, v === r.planPacks ? null : { packs: v }), 1),
+        r.off ? null : qtyControl(r.packs, v => setAdj(r.p.id, v === 0 ? { off: true } : v === r.planPacks ? null : { packs: v }), 0),
         h('div', { class: 'row order-sub' }, h('span', { class: 'num nowrap order-price' }, r.off ? '—' : money(r.packs * eff(r.p))),
           r.off ? null : delBtn(() => setAdj(r.p.id, { off: true }), r.p.name)))));
   }
@@ -2471,7 +2471,7 @@ function extrasSection() {
             h('button', { class: 'linkish', onclick: () => { state.extras = state.extras.filter(x => x !== e); save(); render(); } }, 'Clear'))
           : e.sale != null ? h('span', { class: 'sale-txt' }, 'On sale, reg. ' + money(e.price)) : '')),
       h('div', { class: 'order-side' },
-        e.off ? null : qtyControl(e.qty, v => { e.qty = v; save(); render(); }, 1),
+        e.off ? null : qtyControl(e.qty, v => { if (v === 0) { setOff(true); return; } e.qty = v; save(); render(); }, 0),
         h('div', { class: 'row order-sub' }, h('span', { class: 'num nowrap order-price' }, e.off ? '—' : money(e.qty * (e.sale ?? e.price))),
           e.off ? null : delBtn(() => setOff(true), e.name)))));
   }
@@ -2519,23 +2519,25 @@ function openWrap(after) {
   }));
   const setAll = k => { for (const m of meals) pick.set(m, k); draw(); };
   draw();
+  const confirm = () => {
+    let n = 0;
+    for (const m of meals) {
+      if (pick.get(m) === 'cooked') cookMeal(m);
+      else { m.skipped = true; if (carry.get(m)) { carryMeal(m); n++; } }
+    }
+    state.wrapAsked = planSig();
+    save(); closeSheet(); render();
+    toast(n ? n + ' skipped meal' + (n > 1 ? 's' : '') + ' added to this plan. List updated.' : 'Pantry updated');
+    if (after) after();
+  };
+  const later = () => { state.wrapAsked = planSig(); save(); closeSheet(); render(); };
+  const actions = () => h('div', { class: 'row', style: 'margin:12px 0' }, h('button', { class: 'btn accent', onclick: confirm }, 'Confirm'), h('button', { class: 'btn secondary', onclick: later }, 'Later'));
   openSheet(h('h2', {}, 'How did last week go?'),
     h('p', { class: 'quiet' }, meals.length + ' meal' + (meals.length > 1 ? 's' : '') + ' from your last order weren’t marked. Cooked meals come out of your pantry; skipped meals leave their food in it.'),
+    actions(),
     h('div', { class: 'row' }, h('button', { class: 'btn small secondary', onclick: () => setAll('cooked') }, 'All cooked'), h('button', { class: 'btn small secondary', onclick: () => setAll('skipped') }, 'All skipped')),
     body,
-    h('div', { class: 'row', style: 'margin-top:12px' },
-      h('button', { class: 'btn accent', onclick: () => {
-        let n = 0;
-        for (const m of meals) {
-          if (pick.get(m) === 'cooked') cookMeal(m);
-          else { m.skipped = true; if (carry.get(m)) { carryMeal(m); n++; } }
-        }
-        state.wrapAsked = planSig();
-        save(); closeSheet(); render();
-        toast(n ? n + ' skipped meal' + (n > 1 ? 's' : '') + ' added to this plan. List updated.' : 'Pantry updated');
-        if (after) after();
-      } }, 'Confirm'),
-      h('button', { class: 'btn secondary', onclick: () => { state.wrapAsked = planSig(); save(); closeSheet(); render(); } }, 'Later')));
+    actions());
 }
 
 // ---------- grocery list sheet and the restock check before an order ----------
@@ -2619,12 +2621,13 @@ function openRestock() {
         h('div', {}, h('span', { class: 'tag' + (g.reason === 'added' ? '' : ' warn') }, REASON[g.reason] || 'On your list'),
           g.pid && inMeals.has(g.pid) ? h('span', { class: 'tag lock' }, 'Also in this week’s meals') : null)),
       h('div', { class: 'col' }, h('span', { class: 'num nowrap', id: 'gp-' + g.sku }, money(g.qty * (g.sale ?? g.price))),
-        h('div', { class: 'row' }, qtyControl(g.qty, v => { g.qty = v; save(); openRestock(); }, 1), delBtn(e => { e.preventDefault(); g.skip = true; save(); openRestock(); }, g.name))));
+        h('div', { class: 'row' }, qtyControl(g.qty, v => { if (v === 0) g.skip = true; else { g.qty = v; g.skip = false; } save(); openRestock(); }, 0), delBtn(e => { e.preventDefault(); g.skip = true; save(); openRestock(); }, g.name))));
   }));
   const setAll = on => { for (const [cb, g] of boxes) { cb.checked = on; g.skip = !on; } save(); count(); };
   count();
   openSheet(h('h2', {}, 'Grocery list in this order'),
     h('p', { class: 'quiet' }, 'Everything ticked is added to this order. Untick anything you don’t need this time: it stays on your grocery list for the next order.'),
+    h('div', { class: 'row', style: 'margin:12px 0' }, h('button', { class: 'btn', onclick: () => { closeSheet(); render(); } }, 'Done')),
     h('div', { class: 'row' }, h('button', { class: 'btn small secondary', onclick: () => setAll(true) }, 'Select all'), h('button', { class: 'btn small secondary', onclick: () => setAll(false) }, 'Deselect all')),
     list, total,
     h('div', { class: 'row', style: 'margin-top:12px' }, h('button', { class: 'btn', onclick: () => { closeSheet(); render(); } }, 'Done'),
