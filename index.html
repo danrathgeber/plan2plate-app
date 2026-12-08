@@ -437,6 +437,21 @@ input[type=checkbox] { accent-color: var(--brand-dark); }
 .pw-wrap .auth-input { padding-right: 52px; }
 .pw-toggle { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 44px; height: 40px; border: 0; background: none; color: #5E6A62; border-radius: 10px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
 .pw-toggle:hover { background: #EEF3EF; color: var(--ink, #17241C); }
+/* grocer-branded header */
+header.top.branded { display: grid; grid-template-columns: auto 1fr; grid-template-areas: "logo week" "text text"; align-items: center; gap: 12px 14px; padding: 14px 18px 18px; }
+header.top.branded.no-logo { grid-template-areas: "text week"; }
+header.top.branded .bh-logo { grid-area: logo; height: 44px; max-width: 170px; margin: 0; padding: 5px 10px; border-radius: 10px; }
+header.top.branded .bh-text { grid-area: text; min-width: 0; }
+header.top.branded h1 { font-size: 24px; line-height: 1.15; margin: 0; letter-spacing: -.01em; }
+header.top.branded .brandname { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 13px; font-weight: 600; opacity: .92; background: rgba(255,255,255,.16); padding: 4px 10px 4px 6px; border-radius: 999px; }
+header.top.branded .brandname .mini-mark { display: inline-flex; line-height: 0; }
+header.top.branded .brandname .mini-mark svg { height: 16px; width: auto; }
+header.top.branded .week { grid-area: week; justify-self: end; text-align: right; font-size: 14px; }
+@media (min-width: 900px) {
+  #app > header.top.branded { grid-template-columns: auto 1fr auto; grid-template-areas: "logo text week"; padding: 14px 32px; }
+  #app > header.top.branded.no-logo { grid-template-columns: 1fr auto; grid-template-areas: "text week"; }
+  header.top.branded .brandname { margin-top: 4px; }
+}
 
 </style>
 </head>
@@ -3394,9 +3409,11 @@ function brandHeader() {
   applyBrand();
   if (!b.on) return h('header', { class: 'top' }, h('h1', { 'aria-label': 'Plan 2 Plate' }, p2pLogo()), h('span', { class: 'week' }, 'Week of ' + fmtDay(today())));
   const logo = getLogo();
-  return h('header', { class: 'top branded' },
-    h('div', { class: 'row' }, logo ? h('img', { class: 'logo', src: logo, alt: (b.name || 'Grocer') + ' logo' }) : null,
-      h('div', {}, h('h1', {}, b.name ? b.name + ' Meal Planner' : 'Plan 2 Plate'), h('span', { class: 'brandname' }, svg(P2P_MARK_SVG.replace(/ width="[\d.]+" height="[\d.]+"/, ''), 'mini-mark'), ' Powered by Plan 2 Plate'))),
+  // Phone: store logo and week on one line, the planner's name underneath. Computer: all on one line.
+  return h('header', { class: 'top branded' + (logo ? '' : ' no-logo') },
+    logo ? h('img', { class: 'logo bh-logo', src: logo, alt: (b.name || 'Grocer') + ' logo' }) : null,
+    h('div', { class: 'bh-text' }, h('h1', {}, b.name ? b.name + ' Meal Planner' : 'Plan 2 Plate'),
+      h('span', { class: 'brandname' }, svg(P2P_MARK_SVG.replace(/ width="[\d.]+" height="[\d.]+"/, ''), 'mini-mark'), 'Powered by Plan 2 Plate')),
     h('span', { class: 'week' }, 'Week of ' + fmtDay(today())));
 }
 function brandCard() {
