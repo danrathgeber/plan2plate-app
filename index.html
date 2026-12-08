@@ -208,6 +208,21 @@ label.check .col .counter button { width: 30px; height: 30px; }
 .del-btn { width: 36px; height: 36px; border-radius: 50%; border: 1px solid var(--line); background: #fff; color: #9A3B2B; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex: none; }
 .del-btn:hover { background: #FBEDEA; }
 .del-btn .ico { display: inline-flex; line-height: 0; }
+/* compact order rows: name on the left, quantity, price and delete on the right */
+.order-row.compact { padding: 8px 0; gap: 8px; align-items: flex-start; }
+.order-row.compact .order-name { font-size: 15px; line-height: 1.25; }
+.order-meta { font-size: 12.5px; color: #6B756F; margin-top: 2px; line-height: 1.5; }
+.order-meta .linkish { font-size: 12.5px; padding: 0; }
+.order-meta .sale-txt { color: #A8501A; font-weight: 600; }
+.order-side { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; flex: none; }
+.order-side .counter.qty { gap: 3px; }
+.order-side .counter.qty button { width: 28px; height: 28px; font-size: 15px; }
+.order-side .qty-box { width: 38px; padding: 4px 2px; font-size: 15px; }
+.order-sub { gap: 6px; align-items: center; }
+.order-sub .del-btn { width: 28px; height: 28px; }
+.order-sub .del-btn svg { width: 15px; height: 15px; }
+.order-row.compact .order-check input { width: 20px; height: 20px; }
+.order-meta .brand-txt { color: #3E4A43; font-weight: 500; }
 
 </style>
 </head>
@@ -2267,18 +2282,25 @@ function renderList(main) {
   for (const r of L.rows.filter(r => r.planPacks > 0 || r.changed)) {
     if (r.p.aisle !== aisle) { aisle = r.p.aisle; t.append(h('div', { class: 'aisle' }, aisle)); }
     const cb = h('input', { type: 'checkbox', checked: !r.off, 'aria-label': 'Include in order', onchange: e => setAdj(r.p.id, e.target.checked ? null : { off: true }) });
-    t.append(h('div', { class: 'order-row' + (r.off ? ' off' : '') },
+    const tag = r.p.chosen ? 'Your pick' : r.p.brandPick === 'name' ? 'Name brand' : r.p.brandPick === 'store' ? 'Store brand' : r.p.premium ? '⭐ Premium' : '';
+    const [brandName, prodName] = splitName(r.p.name);
+    const meta = [
+      brandName ? h('span', { class: 'brand-txt' }, brandName) : null,
+      r.onSale && !r.off ? h('span', { class: 'sale-txt' }, 'On sale, reg. ' + money(r.p.price)) : null,
+      tag && !r.off ? h('span', {}, tag) : null,
+      r.fromPantry > 0 && !r.off ? h('span', {}, 'using ' + fmtQty(r.fromPantry, r.p.unit) + ' you have') : null,
+      !r.off && r.packs !== r.planPacks ? h('span', {}, 'meals need ' + r.planPacks + ' · ', h('button', { class: 'linkish', onclick: () => setAdj(r.p.id, null) }, 'reset')) : null,
+      CATALOG && !r.off ? h('button', { class: 'linkish', onclick: () => openBrands(r.p.id) }, 'Other brands') : null,
+      r.off ? h('span', {}, 'Not in this order · meals need ' + r.planPacks + ' · ', h('button', { class: 'linkish', onclick: () => setAdj(r.p.id, null) }, 'Add back')) : null,
+    ].filter(Boolean);
+    const metaEl = h('div', { class: 'order-meta' }); meta.forEach((m, i) => { if (i) metaEl.append(' · '); metaEl.append(m); });
+    t.append(h('div', { class: 'order-row compact' + (r.off ? ' off' : '') },
       h('label', { class: 'order-check' }, cb),
-      h('div', { class: 'grow' },
-        h('div', { class: 'order-name' }, r.p.name),
-        h('div', {}, r.onSale ? h('span', { class: 'tag sale' }, 'Sale ' + money(r.p.sale) + ' (reg. ' + money(r.p.price) + ')') : null,
-          r.p.chosen ? h('span', { class: 'tag lock' }, 'Your pick') : r.p.brandPick === 'name' ? h('span', { class: 'tag' }, 'Name brand') : r.p.brandPick === 'store' ? h('span', { class: 'tag' }, 'Store brand') : r.p.premium ? h('span', { class: 'tag' }, '⭐ Premium') : null,
-          CATALOG && !r.off ? h('button', { class: 'linkish', onclick: () => openBrands(r.p.id) }, 'Other brands') : null),
-        r.off ? h('div', { class: 'quiet' }, 'Not in this order. Your meals need ' + r.planPacks + '. ', h('button', { class: 'linkish', onclick: () => setAdj(r.p.id, null) }, 'Add back'))
-          : h('div', { class: 'row order-qty' }, qtyControl(r.packs, v => setAdj(r.p.id, v === r.planPacks ? null : { packs: v }), 1), delBtn(() => setAdj(r.p.id, { off: true }), r.p.name),
-            r.packs !== r.planPacks ? h('span', { class: 'quiet' }, 'Meals need ' + r.planPacks + ' · ', h('button', { class: 'linkish', onclick: () => setAdj(r.p.id, null) }, 'reset')) : null),
-        r.fromPantry > 0 && !r.off ? h('div', { class: 'quiet' }, 'Using ' + fmtQty(r.fromPantry, r.p.unit) + ' you have') : null),
-      h('div', { class: 'num nowrap order-price' }, r.off ? '—' : money(r.packs * eff(r.p)))));
+      h('div', { class: 'grow' }, h('div', { class: 'order-name' }, prodName), metaEl),
+      h('div', { class: 'order-side' },
+        r.off ? null : qtyControl(r.packs, v => setAdj(r.p.id, v === r.planPacks ? null : { packs: v }), 1),
+        h('div', { class: 'row order-sub' }, h('span', { class: 'num nowrap order-price' }, r.off ? '—' : money(r.packs * eff(r.p))),
+          r.off ? null : delBtn(() => setAdj(r.p.id, { off: true }), r.p.name)))));
   }
   main.append(t);
   const covered = L.rows.filter(r => r.planPacks === 0 && !r.changed);
@@ -2346,6 +2368,8 @@ function openBrands(pid) {
 // Delete: takes the item out of this order but leaves it listed (crossed out) so it can be added back.
 const TRASH = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>';
 const delBtn = (onDelete, label) => h('button', { class: 'del-btn', 'aria-label': 'Remove ' + (label || 'item') + ' from this order', title: 'Remove from this order', onclick: onDelete }, svg(TRASH, 'ico'));
+// "Western Family - Salted Butter, 454 g" → ["Western Family", "Salted Butter, 454 g"]
+function splitName(n) { const i = n.indexOf(' - '); return i > 0 && i < 40 ? [n.slice(0, i), n.slice(i + 3)] : ['', n]; }
 // − [qty] + with a box you can type in. min 0 or 1.
 function qtyControl(value, onChange, min = 1) {
   const input = h('input', { type: 'number', inputmode: 'numeric', min: String(min), step: '1', value: String(value), class: 'qty-box', 'aria-label': 'Quantity',
@@ -2402,13 +2426,16 @@ function extrasSection() {
   box.append(h('h3', {}, 'Add other items'), h('p', { class: 'quiet' }, 'Household items, snacks, drinks or anything else from Save-On, just for this order.'), search);
   for (const e of state.extras) {
     const setOff = off => { e.off = off; save(); render(); toast(off ? 'Removed from this order' : 'Added back'); };
-    box.append(h('div', { class: 'order-row' + (e.off ? ' off' : '') },
+    box.append(h('div', { class: 'order-row compact' + (e.off ? ' off' : '') },
       h('label', { class: 'order-check' }, h('input', { type: 'checkbox', checked: !e.off, 'aria-label': 'Include in order', onchange: ev => setOff(!ev.target.checked) })),
-      h('div', { class: 'grow' }, h('div', { class: 'order-name' }, e.name), !e.off && e.sale != null ? h('div', {}, h('span', { class: 'tag sale' }, 'Sale ' + money(e.sale) + ' (reg. ' + money(e.price) + ')')) : null,
-        e.off ? h('div', { class: 'quiet' }, 'Not in this order. ', h('button', { class: 'linkish', onclick: () => setOff(false) }, 'Add back'), ' · ',
+      h('div', { class: 'grow' }, h('div', { class: 'order-name' }, splitName(e.name)[1]),
+        h('div', { class: 'order-meta' }, splitName(e.name)[0] ? h('span', { class: 'brand-txt' }, splitName(e.name)[0] + (e.off || e.sale != null ? ' · ' : '')) : '', e.off ? h('span', {}, 'Not in this order · ', h('button', { class: 'linkish', onclick: () => setOff(false) }, 'Add back'), ' · ',
             h('button', { class: 'linkish', onclick: () => { state.extras = state.extras.filter(x => x !== e); save(); render(); } }, 'Clear'))
-          : h('div', { class: 'row order-qty' }, qtyControl(e.qty, v => { e.qty = v; save(); render(); }, 1), delBtn(() => setOff(true), e.name))),
-      h('div', { class: 'num nowrap order-price' }, e.off ? '—' : money(e.qty * (e.sale ?? e.price)))));
+          : e.sale != null ? h('span', { class: 'sale-txt' }, 'On sale, reg. ' + money(e.price)) : '')),
+      h('div', { class: 'order-side' },
+        e.off ? null : qtyControl(e.qty, v => { e.qty = v; save(); render(); }, 1),
+        h('div', { class: 'row order-sub' }, h('span', { class: 'num nowrap order-price' }, e.off ? '—' : money(e.qty * (e.sale ?? e.price))),
+          e.off ? null : delBtn(() => setOff(true), e.name)))));
   }
   return box;
 }
