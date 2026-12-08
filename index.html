@@ -194,6 +194,17 @@ label.check input[type=checkbox] { width: 22px; height: 22px; accent-color: var(
 .sheet-x:hover { background: rgba(31,59,45,.18); }
 .result-row { align-items: center; cursor: default; }
 .result-row .add-btn { flex: none; white-space: nowrap; }
+/* order review rows */
+.order-list .aisle { margin-top: 14px; }
+.order-row { display: flex; gap: 10px; align-items: flex-start; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.order-row.off .order-name { text-decoration: line-through; color: #8A938D; }
+.order-check input { width: 22px; height: 22px; margin-top: 2px; accent-color: #1F3B2D; }
+.order-name { font-weight: 600; }
+.order-qty { margin-top: 6px; gap: 10px; flex-wrap: wrap; }
+.order-price { font-weight: 600; padding-top: 2px; }
+.counter.qty { gap: 6px; }
+.qty-box { width: 52px; text-align: center; font-size: 16px; font-weight: 600; padding: 6px 4px; border: 1px solid var(--line); border-radius: 8px; }
+label.check .col .counter button { width: 30px; height: 30px; }
 
 </style>
 </head>
@@ -1829,6 +1840,12 @@ function consume(r, remaining, usedPids) {
 }
 
 // ---------- list and savings ----------
+// Changes to the meal list are kept for the current plan only; a new plan starts fresh.
+function listAdj() {
+  const sig = state.plan.map(m => m.rid).join(',');
+  if (!state.listAdj || state.listAdj.sig !== sig) state.listAdj = { sig, items: {} };
+  return state.listAdj.items;
+}
 function computeList() {
   const needs = {};
   for (const m of state.plan) {
@@ -1837,18 +1854,23 @@ function computeList() {
   }
   const pantry = availableTotals();
   const rows = [];
-  let cost = 0, regularNoPlan = 0, saleNoPantry = 0, pantryUsedValue = 0;
+  let cost = 0, planCost = 0, regularNoPlan = 0, saleNoPantry = 0, pantryUsedValue = 0;
   for (const [pid, need] of Object.entries(needs)) {
     const p = prod(pid);
     const fromPantry = Math.min(need, pantry[pid] || 0);
     const toBuy = Math.max(0, need - fromPantry);
-    const packs = toBuy > 1e-6 ? Math.ceil(toBuy / p.size - 1e-9) : 0;
+    const planPacks = toBuy > 1e-6 ? Math.ceil(toBuy / p.size - 1e-9) : 0;
+    // The shopper's own changes on the List tab: a different number of packs, or unticked.
+    const adj = listAdj()[pid];
+    const off = !!(adj && adj.off);
+    const packs = off ? 0 : adj && adj.packs != null ? adj.packs : planPacks;
     const packsNoPantry = Math.ceil(need / p.size - 1e-9);
     cost += packs * eff(p);
+    planCost += planPacks * eff(p);
     regularNoPlan += packsNoPantry * p.price;
     saleNoPantry += packsNoPantry * eff(p);
     pantryUsedValue += fromPantry * p.price / p.size;
-    rows.push({ p, need, fromPantry, toBuy, packs, leftover: packs * p.size - toBuy, onSale: p.sale != null && p.sale < p.price });
+    rows.push({ p, need, fromPantry, toBuy, packs, planPacks, off, changed: !!adj, leftover: packs * p.size - toBuy, onSale: p.sale != null && p.sale < p.price });
   }
   rows.sort((a, b) => a.p.aisle.localeCompare(b.p.aisle) || a.p.name.localeCompare(b.p.name));
   // Value of pantry food used by meals carried over from last week (counted first, as they were bought for them).
@@ -1861,9 +1883,11 @@ function computeList() {
   return {
     carriedValue,
     rows, cost,
-    saved: regularNoPlan - cost,
+    // Savings compare the planned meals with buying them without a plan; extra packs you add
+    // or ingredients you untick change what you pay, not what the plan saved.
+    saved: regularNoPlan - planCost,
     salePart: regularNoPlan - saleNoPantry,
-    pantryPart: saleNoPantry - cost,
+    pantryPart: saleNoPantry - planCost,
     pantryUsedValue,
   };
 }
@@ -2210,12 +2234,14 @@ function renderList(main) {
   const L = computeList();
   const buy = L.rows.filter(r => r.packs > 0);
   const ex = extrasTotal();
+  const removed = L.rows.filter(r => r.off).length;
   main.append(h('h2', {}, 'Shopping list'),
     h('div', { class: 'stats' },
       h('div', { class: 'card' }, h('div', { class: 'stat' }, money(L.cost + ex)), h('div', { class: 'label' }, 'This order')),
       h('div', { class: 'card' }, h('div', { class: 'stat' }, money(L.saved)), h('div', { class: 'label' }, 'Saved')),
       h('div', { class: 'card' }, h('div', { class: 'stat' }, String(buy.length + orderExtras().length)), h('div', { class: 'label' }, 'Items'))),
     ...(ex > 0 ? [h('p', { class: 'quiet' }, 'Includes ' + money(ex) + ' of grocery-list and other items.')] : []),
+    ...(removed ? [h('p', { class: 'quiet' }, removed + ' meal ingredient' + (removed > 1 ? 's' : '') + ' unticked: make sure you have them before cooking.')] : []),
     h('div', { class: 'savebar' }, 'Savings: ', money(L.salePart), ' from this week’s sales, ', money(L.pantryPart), ' from food you already have' + (L.carriedValue > 0.5 ? ' (' + money(L.carriedValue) + ' of it from meals you skipped last week)' : '') + '.'));
   if (unmarked().length) {
     main.append(h('div', { class: 'card row' },
@@ -2233,19 +2259,26 @@ function renderList(main) {
   } else main.append(h('p', {}, groceryButton()));
   main.append(extrasSection(), h('h2', {}, 'For your meals'));
   let aisle = '';
-  const t = h('table', { class: 'list' });
-  for (const r of buy) {
-    if (r.p.aisle !== aisle) { aisle = r.p.aisle; t.append(h('tr', {}, h('td', { colspan: '3' }, h('div', { class: 'aisle' }, aisle)))); }
-    t.append(h('tr', {},
-      h('td', {}, r.p.name, r.onSale ? h('div', {}, h('span', { class: 'tag sale' }, 'Sale ' + money(r.p.sale) + ' (reg. ' + money(r.p.price) + ')')) : null,
-        r.p.chosen ? h('span', { class: 'tag lock' }, 'Your pick') : r.p.brandPick === 'name' ? h('span', { class: 'tag' }, 'Name brand') : r.p.brandPick === 'store' ? h('span', { class: 'tag' }, 'Store brand') : r.p.premium ? h('span', { class: 'tag' }, '⭐ Premium') : null,
-        CATALOG ? h('button', { class: 'linkish', onclick: () => openBrands(r.p.id) }, 'Other brands') : null,
-        r.fromPantry > 0 ? h('div', { class: 'quiet' }, 'Using ' + fmtQty(r.fromPantry, r.p.unit) + ' you have') : null),
-      h('td', { class: 'num' }, '× ' + r.packs),
-      h('td', { class: 'num' }, money(r.packs * eff(r.p)))));
+  const t = h('div', { class: 'order-list' });
+  const setAdj = (pid, v) => { const it = listAdj(); if (v == null) delete it[pid]; else it[pid] = v; save(); render(); };
+  for (const r of L.rows.filter(r => r.planPacks > 0 || r.changed)) {
+    if (r.p.aisle !== aisle) { aisle = r.p.aisle; t.append(h('div', { class: 'aisle' }, aisle)); }
+    const cb = h('input', { type: 'checkbox', checked: !r.off, 'aria-label': 'Include in order', onchange: e => setAdj(r.p.id, e.target.checked ? null : { off: true }) });
+    t.append(h('div', { class: 'order-row' + (r.off ? ' off' : '') },
+      h('label', { class: 'order-check' }, cb),
+      h('div', { class: 'grow' },
+        h('div', { class: 'order-name' }, r.p.name),
+        h('div', {}, r.onSale ? h('span', { class: 'tag sale' }, 'Sale ' + money(r.p.sale) + ' (reg. ' + money(r.p.price) + ')') : null,
+          r.p.chosen ? h('span', { class: 'tag lock' }, 'Your pick') : r.p.brandPick === 'name' ? h('span', { class: 'tag' }, 'Name brand') : r.p.brandPick === 'store' ? h('span', { class: 'tag' }, 'Store brand') : r.p.premium ? h('span', { class: 'tag' }, '⭐ Premium') : null,
+          CATALOG && !r.off ? h('button', { class: 'linkish', onclick: () => openBrands(r.p.id) }, 'Other brands') : null),
+        r.off ? h('div', { class: 'quiet' }, 'Not in this order. Your meals need ' + r.planPacks + '. ', h('button', { class: 'linkish', onclick: () => setAdj(r.p.id, null) }, 'Add back'))
+          : h('div', { class: 'row order-qty' }, qtyControl(r.packs, v => setAdj(r.p.id, v === r.planPacks ? null : { packs: v }), 1),
+            r.packs !== r.planPacks ? h('span', { class: 'quiet' }, 'Meals need ' + r.planPacks + ' · ', h('button', { class: 'linkish', onclick: () => setAdj(r.p.id, null) }, 'reset')) : null),
+        r.fromPantry > 0 && !r.off ? h('div', { class: 'quiet' }, 'Using ' + fmtQty(r.fromPantry, r.p.unit) + ' you have') : null),
+      h('div', { class: 'num nowrap order-price' }, r.off ? '—' : money(r.packs * eff(r.p)))));
   }
   main.append(t);
-  const covered = L.rows.filter(r => r.packs === 0);
+  const covered = L.rows.filter(r => r.planPacks === 0 && !r.changed);
   if (covered.length) main.append(h('p', { class: 'quiet' }, 'Already covered by your pantry: ' + covered.map(r => r.p.name).join(', ') + '.'));
   main.append(orderSection());
   const text = [orderSummary(), '', ...buy.map(r => `☐ ${r.p.name} × ${r.packs}`), ...orderExtras().map(e => `☐ ${e.name} × ${e.qty}`)].join('\n');
@@ -2282,7 +2315,7 @@ function markOrdered(L) {
   state.order.date = ''; state.order.window = ''; // keep pickup/delivery choice and address for next week
   state.history.push({ date: today(), fulfil, cost: L.cost + ex, saved: L.saved, salePart: L.salePart, pantryPart: L.pantryPart, reused: L.carriedValue, meals: state.plan.length });
   state.cooking = { date: today(), meals: state.plan.map(m => ({ rid: m.rid, type: m.type, done: false })) };
-  state.plan = []; state.restockAsked = '';
+  state.plan = []; state.restockAsked = ''; state.listAdj = null;
   save(); tab = 'cook'; render();
   toast('Order recorded and added to your pantry' + (assumed ? '. Last week’s ' + assumed + ' unmarked meals counted as cooked.' : '.'));
 }
@@ -2307,8 +2340,25 @@ function openBrands(pid) {
     opts.length ? null : h('p', {}, 'No other matching products.'));
 }
 
+// − [qty] + with a box you can type in. min 0 or 1.
+function qtyControl(value, onChange, min = 1) {
+  const input = h('input', { type: 'number', inputmode: 'numeric', min: String(min), step: '1', value: String(value), class: 'qty-box', 'aria-label': 'Quantity',
+    onchange: () => { const v = Math.max(min, Math.round(Number(input.value) || 0)); onChange(v); } });
+  return h('div', { class: 'counter qty' },
+    h('button', { 'aria-label': 'One less', onclick: () => onChange(Math.max(min, value - 1)) }, '−'),
+    input,
+    h('button', { 'aria-label': 'One more', onclick: () => onChange(value + 1) }, '+'));
+}
+
 // ---------- other Save-On items added to the order ----------
 // Grocery-list items go into every order automatically unless unticked in Review.
+// How many of a product are already in this order: for the meals, from the grocery list, or added.
+function orderCount(sku) {
+  let n = 0;
+  for (const r of computeList().rows) if (r.p.sku === sku) n += r.packs;
+  for (const e of orderExtras()) if (e.sku === sku) n += e.qty;
+  return n;
+}
 const fromList = () => state.groceryList.filter(g => !g.skip);
 const orderExtras = () => [...state.extras, ...fromList()];
 const listTotal = () => fromList().reduce((t, e) => t + e.qty * (e.sale ?? e.price), 0);
@@ -2319,16 +2369,14 @@ function extrasSection() {
     const have = state.extras.find(e => e.sku === c[0]);
     if (have) have.qty++; else { const g = groceryFromCatalog(c, 'added'); state.extras.push({ sku: c[0], name: c[1], price: c[5], sale: c[6], qty: 1, pid: g.pid, size: g.size }); }
     save(); render(); toast('Added ' + shortName(c[1]) + ' to this order');
-  }, 'Search ' + (CATALOG ? CATALOG.items.length.toLocaleString() + ' ' : '') + 'Save-On items: coffee, paper towels, snacks…', 'extras', sku => { const e = state.extras.find(x => x.sku === sku); return e ? e.qty : 0; });
+  }, 'Search ' + (CATALOG ? CATALOG.items.length.toLocaleString() + ' ' : '') + 'Save-On items: coffee, paper towels, snacks…', 'extras', sku => orderCount(sku));
   box.append(h('h3', {}, 'Add other items'), h('p', { class: 'quiet' }, 'Household items, snacks, drinks or anything else from Save-On, just for this order.'), search);
   for (const e of state.extras) {
-    box.append(h('div', { class: 'row extra' },
-      h('div', { class: 'grow' }, e.name, e.sale != null ? h('div', {}, h('span', { class: 'tag sale' }, 'Sale ' + money(e.sale) + ' (reg. ' + money(e.price) + ')')) : null),
-      h('div', { class: 'counter' },
-        h('button', { 'aria-label': 'One less', onclick: () => { e.qty--; if (e.qty < 1) state.extras = state.extras.filter(x => x !== e); save(); render(); } }, '−'),
-        h('span', {}, String(e.qty)),
-        h('button', { 'aria-label': 'One more', onclick: () => { e.qty++; save(); render(); } }, '+')),
-      h('span', { class: 'num nowrap' }, money(e.qty * (e.sale ?? e.price)))));
+    box.append(h('div', { class: 'order-row' },
+      h('label', { class: 'order-check' }, h('input', { type: 'checkbox', checked: true, 'aria-label': 'Include in order', onchange: () => { state.extras = state.extras.filter(x => x !== e); save(); render(); toast('Removed ' + shortName(e.name)); } })),
+      h('div', { class: 'grow' }, h('div', { class: 'order-name' }, e.name), e.sale != null ? h('div', {}, h('span', { class: 'tag sale' }, 'Sale ' + money(e.sale) + ' (reg. ' + money(e.price) + ')')) : null,
+        h('div', { class: 'row order-qty' }, qtyControl(e.qty, v => { e.qty = v; save(); render(); }, 1))),
+      h('div', { class: 'num nowrap order-price' }, money(e.qty * (e.sale ?? e.price)))));
   }
   return box;
 }
@@ -2432,7 +2480,7 @@ function catalogSearch(onPick, placeholder, key = 'default', countOf = () => 0) 
     results.replaceChildren(...(hits.length ? hits.slice(0, 10).map(c => {
       const n = countOf(c[0]);
       return h('div', { class: 'result result-row' },
-        h('div', { class: 'grow' }, h('div', {}, c[1]), h('div', { class: 'quiet' }, money(c[6] ?? c[5]) + (c[6] != null ? ' · on sale' : '') + (n ? ' · ' + n + ' in order' : ''))),
+        h('div', { class: 'grow' }, h('div', {}, c[1]), h('div', { class: 'quiet' }, money(c[6] ?? c[5]) + (c[6] != null ? ' · on sale' : '') + (n ? ' · ' + n + ' already in order' : ''))),
         h('button', { class: 'btn small add-btn', 'aria-label': 'Add ' + c[1], onclick: () => onPick(c) }, n ? '+ 1 more' : '+ Add'));
     }) : [h('p', { class: 'quiet' }, 'No match. Try a shorter word.')]));
   };
@@ -2471,7 +2519,8 @@ function openRestock() {
       h('div', { class: 'grow' }, h('b', {}, g.name),
         h('div', {}, h('span', { class: 'tag' + (g.reason === 'added' ? '' : ' warn') }, REASON[g.reason] || 'On your list'),
           g.pid && inMeals.has(g.pid) ? h('span', { class: 'tag lock' }, 'Also in this week’s meals') : null)),
-      h('span', { class: 'num nowrap' }, (g.qty > 1 ? g.qty + ' × ' : '') + money(g.sale ?? g.price)));
+      h('div', { class: 'col' }, h('span', { class: 'num nowrap', id: 'gp-' + g.sku }, money(g.qty * (g.sale ?? g.price))),
+        qtyControl(g.qty, v => { g.qty = v; save(); openRestock(); }, 1)));
   }));
   const setAll = on => { for (const [cb, g] of boxes) { cb.checked = on; g.skip = !on; } save(); count(); };
   count();
