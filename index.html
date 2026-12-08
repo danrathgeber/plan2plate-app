@@ -395,6 +395,19 @@ input[type=checkbox] { accent-color: var(--brand-dark); }
 @keyframes rowflash { 0%, 100% { background: transparent; } 20%, 60% { background: #FFE3A8; } }
 .order-row.flash { animation: rowflash 1.3s ease 2; }
 .order-row.short.flash { animation: rowflash 1.3s ease 2; }
+.have-btn.on { background: var(--brand-dark, #178A42); border-color: var(--brand-dark, #178A42); color: #fff; }
+.have-btn.on:hover { background: #127235; }
+.have-txt { color: var(--brand-dark, #178A42); font-weight: 600; }
+.order-row.had { background: #F1FAF4; }
+.order-row.had .order-name { text-decoration: none; color: #4E5A52; }
+.tag.have-tag { background: #E3F5EA; color: #146B34; }
+/* bin and pantry buttons: bigger, price at the far right */
+.order-sub { gap: 8px; align-items: center; justify-content: flex-end; flex-wrap: nowrap; }
+.order-sub .del-btn, .order-sub .have-btn, .order-sub .btn-spacer { width: 40px; height: 40px; flex: none; }
+.order-sub .del-btn svg, .order-sub .have-btn svg { width: 20px; height: 20px; }
+.order-sub .order-price { min-width: 58px; text-align: right; padding-top: 0; }
+.order-side { gap: 8px; }
+@media (min-width: 900px) { .order-side { flex-direction: row; align-items: center; gap: 12px; } }
 
 </style>
 </head>
@@ -1875,7 +1888,7 @@ function groceryFromCatalog(c, reason) {
 function addToGroceryList(g) {
   if (!g) return;
   const have = state.groceryList.find(x => x.sku === g.sku || (g.pid && x.pid === g.pid));
-  if (have) { if (have.skip) have.skip = false; else if (g.reason === 'added') have.qty++; return; }
+  if (have) { if (have.skip) { if (have.have) { removeHave(have.have); have.have = null; } have.skip = false; } else if (g.reason === 'added') have.qty++; return; }
   state.groceryList.push(g);
 }
 
@@ -2070,7 +2083,7 @@ function computeList() {
     pantryUsedValue += fromPantry * p.price / p.size;
     const fresh = isFresh(pid), pantrySave = (packsNoPantry - planPacks) * eff(p); // packs you don't have to buy
     if (fresh) freshPart += pantrySave; else shelfPart += pantrySave;
-    rows.push({ p, need, fromPantry, toBuy, packs, planPacks, off, was: adj && adj.was, changed: !!adj, leftover: packs * p.size - toBuy, onSale: p.sale != null && p.sale < p.price, fresh, pantrySave });
+    rows.push({ p, need, fromPantry, toBuy, packs, planPacks, off, was: adj && adj.was, have: adj && adj.have, changed: !!adj, leftover: packs * p.size - toBuy, onSale: p.sale != null && p.sale < p.price, fresh, pantrySave });
   }
   rows.sort((a, b) => a.p.aisle.localeCompare(b.p.aisle) || a.p.name.localeCompare(b.p.name));
   // Value of pantry food used by meals carried over from last week (counted first, as they were bought for them).
@@ -2481,16 +2494,16 @@ function renderList(main) {
       h('button', { class: 'btn small', onclick: openRestock }, 'Review')));
   } else main.append(h('p', {}, groceryButton()));
   main.append(extrasSection(), pantryWinCard(L), h('h2', {}, 'For your meals'),
-    h('p', { class: 'quiet have-hint' }, 'Already have something? Tap ', h('span', { class: 'have-btn inline' }, svg(HAVE_ICON, 'ico')), ' to take it off this order and add it to your pantry.'));
+    h('p', { class: 'quiet have-hint' }, 'Already have something? Tap ', h('span', { class: 'have-btn inline' }, svg(HAVE_ICON, 'ico')), ' to take it off this order and add it to your pantry. Tap it again, or tick the item, to put it back.'));
   let aisle = '';
   const t = h('div', { class: 'order-list' });
-  const setAdj = (pid, v) => { const it = listAdj(); if (v == null) delete it[pid]; else it[pid] = v; save(); render(); };
+  const setAdj = (pid, v) => { const it = listAdj(); const cur = it[pid]; if (cur && cur.have && !(v && v.have)) removeHave(cur.have); if (v == null) delete it[pid]; else it[pid] = v; save(); render(); };
   for (const r of L.rows.filter(r => r.planPacks > 0 || r.changed)) {
     if (r.p.aisle !== aisle) { aisle = r.p.aisle; t.append(h('div', { class: 'aisle' }, aisle)); }
     // Unticking remembers the amount; ticking again (or Add back) puts that amount back.
     const offAdj = () => ({ off: true, was: r.packs });
-    const offAdjKeep = () => ({ off: true, was: r.was });
-    const backAdj = () => r.was != null && r.was > 0 && r.was !== r.planPacks ? { packs: r.was } : null;
+    const offAdjKeep = () => ({ off: true, was: r.was, have: r.have });
+    const backAdj = () => r.have ? (r.was > 0 ? { packs: r.was } : null) : r.was != null && r.was > 0 && r.was !== r.planPacks ? { packs: r.was } : null;
     const cb = h('input', { type: 'checkbox', checked: !r.off, 'aria-label': 'Include in order', onchange: e => setAdj(r.p.id, e.target.checked ? backAdj() : offAdj()) });
     const tag = r.p.chosen ? 'Your pick' : r.p.brandPick === 'name' ? 'Name brand' : r.p.brandPick === 'store' ? 'Store brand' : r.p.premium ? '⭐ Premium' : '';
     const [brandName, prodName] = splitName(r.p.name);
@@ -2501,17 +2514,19 @@ function renderList(main) {
       r.fromPantry > 0 && !r.off ? h('span', {}, 'using ' + fmtQty(r.fromPantry, r.p.unit) + ' you have') : null,
       !r.off && r.packs !== r.planPacks ? h('span', {}, 'meals need ' + r.planPacks + ' · ', h('button', { class: 'linkish', onclick: () => setAdj(r.p.id, null) }, 'reset')) : null,
       CATALOG && !r.off ? h('button', { class: 'linkish', onclick: () => openBrands(r.p.id) }, 'Other brands') : null,
-      r.off ? h('span', {}, 'Not in this order · meals need ' + r.planPacks + ' · ', h('button', { class: 'linkish', onclick: () => setAdj(r.p.id, backAdj()) }, 'Add back')) : null,
+      r.have ? h('span', { class: 'have-txt' }, 'Moved to your pantry · ', h('button', { class: 'linkish', onclick: () => setAdj(r.p.id, backAdj()) }, 'Add back to order'))
+        : r.off ? h('span', {}, 'Not in this order · meals need ' + r.planPacks + ' · ', h('button', { class: 'linkish', onclick: () => setAdj(r.p.id, backAdj()) }, 'Add back')) : null,
     ].filter(Boolean);
     if (SHORT_SET.has(r.p.id)) meta.unshift(h('span', { class: 'short-txt' }, '⚠️ Short ' + fmtQty(SHORT_SET.get(r.p.id), r.p.unit) + ' for your meals'));
     const metaEl = h('div', { class: 'order-meta' }); meta.forEach((m, i) => { if (i) metaEl.append(' · '); metaEl.append(m); });
-    t.append(h('div', { class: 'order-row compact' + (r.off ? ' off' : '') + (SHORT_SET.has(r.p.id) ? ' short' : ''), id: 'row-' + r.p.id },
+    t.append(h('div', { class: 'order-row compact' + (r.off ? ' off' : '') + (SHORT_SET.has(r.p.id) ? ' short' : '') + (r.have ? ' had' : ''), id: 'row-' + r.p.id },
       h('label', { class: 'order-check' }, cb),
       h('div', { class: 'grow' }, h('div', { class: 'order-name' }, prodName), metaEl),
       h('div', { class: 'order-side' },
         qtyControl(r.off ? 0 : r.packs, v => setAdj(r.p.id, v === 0 ? (r.off ? offAdjKeep() : offAdj()) : v === r.planPacks ? null : { packs: v }), 0),
-        h('div', { class: 'row order-sub' }, h('span', { class: 'num nowrap order-price' }, r.off ? '—' : money(r.packs * eff(r.p))),
-          r.off ? null : haveBtn(() => haveMealItem(r), nameOfPid(r.p.id)), r.off ? null : delBtn(() => setAdj(r.p.id, offAdj()), r.p.name)))));
+        h('div', { class: 'row order-sub' },
+          r.have || r.toBuy > 1e-6 ? haveBtn(() => haveMealItem(r), nameOfPid(r.p.id), !!r.have) : SPACER(), r.off ? SPACER() : delBtn(() => setAdj(r.p.id, offAdj()), r.p.name),
+          h('span', { class: 'num nowrap order-price' }, r.off ? '—' : money(r.packs * eff(r.p)))))));
   }
   main.append(t);
   main.append(orderSection());
@@ -2584,7 +2599,7 @@ function markOrdered(L) {
   }
   const ex = extrasTotal();
   state.extras = [];
-  state.groceryList = state.groceryList.filter(g => !listed.includes(g)); // ordered items leave the list
+  state.groceryList = state.groceryList.filter(g => !listed.includes(g) && !g.have); // ordered items, and ones moved to the pantry, leave the list
   for (const g of state.groceryList) g.skip = false; // unticked ones come back ticked next time
   const fulfil = orderSummary();
   state.order.date = ''; state.order.window = ''; // keep pickup/delivery choice and address for next week
@@ -2619,23 +2634,39 @@ function openBrands(pid) {
 const TRASH = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>';
 // "I already have this": takes the item out of the order and puts it in the pantry.
 const HAVE_ICON = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="3" width="12" height="18" rx="3"/><path d="M6 10h12M9 6.5v1.5M9 13v3"/></svg>';
-const haveBtn = (onHave, label) => h('button', { class: 'have-btn', 'aria-label': 'I already have ' + (label || 'this') + ': move it to my pantry', title: 'I already have this: move to pantry', onclick: e => { e.preventDefault(); e.stopPropagation(); onHave(); } }, svg(HAVE_ICON, 'ico'));
+const haveBtn = (onHave, label, on) => h('button', { class: 'have-btn' + (on ? ' on' : ''), 'aria-pressed': on ? 'true' : 'false', 'aria-label': 'I already have ' + (label || 'this') + ': move it to my pantry', title: 'I already have this: move to pantry', onclick: e => { e.preventDefault(); e.stopPropagation(); onHave(); } }, svg(HAVE_ICON, 'ico'));
+// "I already have this" adds a tagged pantry entry, so ticking the item back on can take that amount out again.
+function addHave(pid, qty) { const key = 'have-' + pid + '-' + Date.now(); state.pantry.push({ pid, qty, added: today(), source: 'have', key }); return key; }
+function removeHave(key) {
+  if (!key) return;
+  state.pantry = state.pantry.filter(x => x.key !== key);
+  state.other = state.other.filter(x => x.key !== key);
+}
+// Meal ingredient: untick it, put what the meals still need in the pantry. Tapping again undoes it.
 function haveMealItem(r) {
-  const amt = r.toBuy > 1e-6 ? r.toBuy : r.packs * r.p.size;
-  const before = { adj: listAdj()[r.p.id], n: state.pantry.length };
-  addPantry(r.p.id, amt, 'have');
-  delete listAdj()[r.p.id];
+  const it = listAdj();
+  if (r.have) { removeHave(r.have); const w = r.was; if (w > 0) it[r.p.id] = { packs: w }; else delete it[r.p.id]; save(); render(); toast('Back in your order'); return; }
+  const was = r.off ? r.was : r.packs;
+  const key = addHave(r.p.id, r.toBuy);
+  it[r.p.id] = { off: true, was, have: key };
   save(); render();
-  toast('Moved ' + nameOfPid(r.p.id) + ' to your pantry', () => { state.pantry.splice(before.n, 1); if (before.adj) listAdj()[r.p.id] = before.adj; save(); render(); });
+  toast('Moved ' + nameOfPid(r.p.id) + ' to your pantry');
+}
+// Grocery-list item: untick it and put it in the pantry. Ticking it again takes it back out of the pantry.
+function setGrocerySkip(g, skip) {
+  if (!skip && g.have) { removeHave(g.have); g.have = null; }
+  g.skip = skip;
 }
 function haveGroceryItem(g, redraw) {
-  const i = state.groceryList.indexOf(g), n = state.pantry.length, o = state.other.length;
-  if (g.pid && PMAP[g.pid] && g.size) addPantry(g.pid, g.qty * g.size, 'have');
-  else state.other.push({ sku: g.sku, name: g.name, left: g.qty, added: today() });
-  state.groceryList = state.groceryList.filter(x => x !== g);
+  if (g.have) { setGrocerySkip(g, false); save(); redraw(); toast('Back in your order'); return; }
+  let key;
+  if (g.pid && PMAP[g.pid] && g.size) key = addHave(g.pid, g.qty * g.size);
+  else { key = 'have-' + g.sku + '-' + Date.now(); state.other.push({ sku: g.sku, name: g.name, left: g.qty, added: today(), key }); }
+  g.skip = true; g.have = key;
   save(); redraw();
-  toast('Moved ' + shortName(g.name) + ' to your pantry', () => { state.pantry.length = n; state.other.length = o; state.groceryList.splice(i, 0, g); save(); redraw(); });
+  toast('Moved ' + shortName(g.name) + ' to your pantry');
 }
+const SPACER = () => h('span', { class: 'btn-spacer', 'aria-hidden': 'true' });
 const delBtn = (onDelete, label) => h('button', { class: 'del-btn', 'aria-label': 'Remove ' + (label || 'item') + ' from this order', title: 'Remove from this order', onclick: onDelete }, svg(TRASH, 'ico'));
 // "Western Family - Salted Butter, 454 g" → ["Western Family", "Salted Butter, 454 g"]
 function splitName(n) { const i = n.indexOf(' - '); return i > 0 && i < 40 ? [n.slice(0, i), n.slice(i + 3)] : ['', n]; }
@@ -2724,8 +2755,8 @@ function extrasSection() {
           : e.sale != null ? h('span', { class: 'sale-txt' }, 'On sale, reg. ' + money(e.price)) : '')),
       h('div', { class: 'order-side' },
         qtyControl(e.off ? 0 : e.qty, v => { if (v === 0) { if (!e.off) setOff(true); return; } e.qty = v; e.off = false; save(); render(); }, 0),
-        h('div', { class: 'row order-sub' }, h('span', { class: 'num nowrap order-price' }, e.off ? '—' : money(e.qty * (e.sale ?? e.price))),
-          e.off ? null : delBtn(() => setOff(true), e.name)))));
+        h('div', { class: 'row order-sub' }, e.off ? SPACER() : delBtn(() => setOff(true), e.name),
+          h('span', { class: 'num nowrap order-price' }, e.off ? '—' : money(e.qty * (e.sale ?? e.price)))))));
   }
   return box;
 }
@@ -2853,17 +2884,18 @@ function openGroceryList(mode = 'pantry') {
     const total = h('p', { class: 'savebar' });
     const count = () => { total.textContent = fromList().length + ' of ' + items.length + ' items in ' + (mode === 'order' ? 'this' : 'your next') + ' order · ' + money(listTotal()); };
     const rows = items.map(g => {
-      const cb = h('input', { type: 'checkbox', checked: !g.skip, onchange: e => { g.skip = !e.target.checked; save(); draw(); } });
+      const cb = h('input', { type: 'checkbox', checked: !g.skip, onchange: e => { setGrocerySkip(g, !e.target.checked); save(); draw(); } });
       boxes.push([cb, g]);
       return h('label', { class: 'card row check' }, cb,
         h('div', { class: 'grow' }, h('b', {}, g.name),
           h('div', {}, h('span', { class: 'tag' + (g.reason === 'added' ? '' : ' warn') }, REASON[g.reason] || 'On your list'),
-            g.pid && inMeals.has(g.pid) ? h('span', { class: 'tag lock' }, 'Also in this week’s meals') : null)),
-        h('div', { class: 'col' }, h('span', { class: 'num nowrap' }, g.skip ? '—' : money(g.qty * (g.sale ?? g.price))),
-          h('div', { class: 'row' }, qtyControl(g.skip ? 0 : g.qty, v => { if (v === 0) g.skip = true; else { g.qty = v; g.skip = false; } save(); draw(); }, 0),
-            haveBtn(() => haveGroceryItem(g, draw), g.name), delBtn(e => { e.preventDefault(); g.skip = true; save(); draw(); }, g.name))));
+            g.pid && inMeals.has(g.pid) ? h('span', { class: 'tag lock' }, 'Also in this week’s meals') : null,
+          g.have ? h('span', { class: 'tag have-tag' }, 'Moved to your pantry') : null)),
+        h('div', { class: 'order-side' }, qtyControl(g.skip ? 0 : g.qty, v => { if (v === 0) g.skip = true; else { g.qty = v; setGrocerySkip(g, false); } save(); draw(); }, 0),
+          h('div', { class: 'row order-sub' }, haveBtn(() => haveGroceryItem(g, draw), g.name, !!g.have), g.skip ? SPACER() : delBtn(e => { e.preventDefault(); g.skip = true; save(); draw(); }, g.name),
+            h('span', { class: 'num nowrap order-price' }, g.skip ? '—' : money(g.qty * (g.sale ?? g.price))))));
     });
-    const setAll = on => { for (const [, g] of boxes) g.skip = !on; save(); draw(); };
+    const setAll = on => { for (const [, g] of boxes) setGrocerySkip(g, !on); save(); draw(); };
     count();
     const done = () => h('button', { class: 'btn', onclick: () => { closeSheet(); render(); } }, 'Done');
     const unticked = items.filter(g => g.skip).length;
@@ -2875,7 +2907,7 @@ function openGroceryList(mode = 'pantry') {
       h('h3', {}, 'Add more to the list'),
       catalogSearch(c => { addToGroceryList(groceryFromCatalog(c, 'added')); save(); draw(); toast('Added ' + shortName(c[1]) + ' to your grocery list'); }, 'Add an item: coffee, paper towels, milk…', 'grocery',
         sku => { const g = items.find(x => x.sku === sku); return g && !g.skip ? g.qty : 0; },
-        (c, v) => { const g = items.find(x => x.sku === c[0]); if (!g) return; if (v < 1) g.skip = true; else { g.qty = v; g.skip = false; } save(); draw(); }),
+        (c, v) => { const g = items.find(x => x.sku === c[0]); if (!g) return; if (v < 1) g.skip = true; else { g.qty = v; setGrocerySkip(g, false); } save(); draw(); }),
       ...(items.length ? [
         h('div', { class: 'row', style: 'margin-top:12px' }, h('button', { class: 'btn small secondary', onclick: () => setAll(true) }, 'Select all'), h('button', { class: 'btn small secondary', onclick: () => setAll(false) }, 'Deselect all')),
         ...rows, total,
