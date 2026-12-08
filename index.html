@@ -1398,6 +1398,7 @@ const DEFAULT_STATE = {
   other: [],
   groceryList: [],
   restockAsked: '',
+  carry: [],
   brand: { on: false, name: '', primary: '#1F3B2D', accent: '#A8501A' },
   dataVersion: 2,
 };
@@ -1708,6 +1709,9 @@ function buildPlan(opts = {}) {
   if (opts.regen) state.regen = (state.regen || 0) + 1;
   // Locked meals stay; everything else is regenerated. Extra locked meals beyond the counts are kept too.
   const keep = state.plan.filter(m => m.locked && RMAP[m.rid] && allowed(RMAP[m.rid]));
+  // Skipped meals brought forward from the last order: they use food already in the pantry.
+  for (const rid of state.carry || []) if (RMAP[rid] && !keep.some(m => m.rid === rid)) keep.push({ rid, type: RMAP[rid].type, locked: true, carried: true, id: Math.random().toString(36).slice(2) });
+  state.carry = [];
   const remaining = availableTotals();
   const soon = soonIds();
   const usedPids = new Set();
@@ -1773,7 +1777,15 @@ function computeList() {
     rows.push({ p, need, fromPantry, toBuy, packs, leftover: packs * p.size - toBuy, onSale: p.sale != null && p.sale < p.price });
   }
   rows.sort((a, b) => a.p.aisle.localeCompare(b.p.aisle) || a.p.name.localeCompare(b.p.name));
+  // Value of pantry food used by meals carried over from last week (counted first, as they were bought for them).
+  let carriedValue = 0;
+  const left = Object.assign({}, pantry);
+  for (const m of state.plan.filter(m => m.carried)) {
+    const r = RMAP[m.rid], f = factor(r.type);
+    for (const [pid, q] of r.ing) { const take = Math.min(q * f, left[pid] || 0); left[pid] = (left[pid] || 0) - take; carriedValue += take * prod(pid).price / prod(pid).size; }
+  }
   return {
+    carriedValue,
     rows, cost,
     saved: regularNoPlan - cost,
     salePart: regularNoPlan - saleNoPantry,
@@ -1883,7 +1895,7 @@ function renderPlan(main) {
   const servings = state.plan.reduce((t, m) => t + servingsOf(m), 0);
   main.append(h('div', { class: 'savebar' }, 'This plan costs ', h('b', {}, money(list.cost)), ' (' + money(list.cost / servings) + ' per serving, ' + servings + ' servings) and saves ',
     h('span', { class: 'pill-good' }, money(list.saved)), ' vs. buying without a plan. ',
-    list.pantryUsedValue > 0.5 ? 'It uses ' + money(list.pantryUsedValue) + ' of food you already have.' : ''));
+    list.pantryUsedValue > 0.5 ? 'It uses ' + money(list.pantryUsedValue) + ' of food you already have' + (list.carriedValue > 0.5 ? ', including ' + money(list.carriedValue) + ' for last week’s skipped meals.' : '.') : ''));
   const soon = soonIds();
   for (const [type, label] of TYPES) {
     const meals = state.plan.filter(m => m.type === type);
@@ -1900,7 +1912,7 @@ function renderPlan(main) {
           h('div', {}, h('span', { class: 'tag' }, r.time + ' min'), h('span', { class: 'tag' }, '≈ ' + money(mealCost(r))),
             usesSoon ? h('span', { class: 'tag warn' }, 'Uses food going off') : null,
             onSale ? h('span', { class: 'tag sale' }, 'On sale') : null,
-            m.locked ? h('span', { class: 'tag lock' }, 'Locked') : null,
+            m.carried ? h('span', { class: 'tag sale' }, '♻️ From last week · uses food you have') : m.locked ? h('span', { class: 'tag lock' }, 'Locked') : null,
             state.ratings[r.id] > 0 ? h('span', { class: 'tag' }, '👍 Family favourite') : null)),
         h('div', { class: 'row' },
           h('button', { class: 'btn small ' + (m.locked ? '' : 'secondary'), title: m.locked ? 'Unlock' : 'Lock (keep when regenerating)', 'aria-pressed': m.locked ? 'true' : 'false', onclick: () => { m.locked = !m.locked; save(); render(); } }, '🔒'),
@@ -2046,13 +2058,20 @@ function renderList(main) {
       h('div', { class: 'card' }, h('div', { class: 'stat' }, money(L.saved)), h('div', { class: 'label' }, 'Saved')),
       h('div', { class: 'card' }, h('div', { class: 'stat' }, String(buy.length + state.extras.length)), h('div', { class: 'label' }, 'Items'))),
     ...(ex > 0 ? [h('p', { class: 'quiet' }, 'Includes ' + money(ex) + ' of other items you added.')] : []),
-    h('div', { class: 'savebar' }, 'Savings: ', money(L.salePart), ' from this week’s sales, ', money(L.pantryPart), ' from food you already have.'));
+    h('div', { class: 'savebar' }, 'Savings: ', money(L.salePart), ' from this week’s sales, ', money(L.pantryPart), ' from food you already have' + (L.carriedValue > 0.5 ? ' (' + money(L.carriedValue) + ' of it from meals you skipped last week)' : '') + '.'));
+  if (unmarked().length) {
+    main.append(h('div', { class: 'card row' },
+      h('div', { class: 'grow' }, h('b', {}, unmarked().length + ' meal' + (unmarked().length > 1 ? 's' : '') + ' from your last order not marked'),
+        h('div', { class: 'quiet' }, 'Tell P2P which were cooked or skipped so your pantry is right.')),
+      h('button', { class: 'btn small', onclick: () => openWrap() }, 'Review')));
+    if (state.wrapAsked !== planSig()) setTimeout(() => openWrap(), 0);
+  }
   if (state.groceryList.length) {
     main.append(h('div', { class: 'card row' },
       h('div', { class: 'grow' }, h('b', {}, '🛒 ' + state.groceryList.length + ' item' + (state.groceryList.length > 1 ? 's' : '') + ' on your grocery list'),
         h('div', { class: 'quiet' }, 'Empty pantry items and things you added.')),
       h('button', { class: 'btn small', onclick: openRestock }, 'Review')));
-    if (state.restockAsked !== planSig()) setTimeout(openRestock, 0);
+    if (state.restockAsked !== planSig() && !unmarked().length) setTimeout(openRestock, 0);
   } else main.append(h('p', {}, groceryButton()));
   let aisle = '';
   const t = h('table', { class: 'list' });
@@ -2079,7 +2098,7 @@ function renderList(main) {
       h('a', { class: 'btn small secondary', href: storeLink(r.p), target: '_blank', rel: 'noopener' }, 'Find')))),
     h('div', { class: 'row wrap' },
       h('button', { class: 'btn', onclick: async () => { try { await navigator.clipboard.writeText(text); toast('List copied'); } catch (e) { toast('Copy the list from the box below'); } } }, 'Copy list'),
-      h('button', { class: 'btn accent', onclick: () => { if (state.groceryList.length && state.restockAsked !== planSig()) { openRestock(); return; } const why = orderProblem(); if (why) { toast(why); document.getElementById('orderCard')?.scrollIntoView({ behavior: 'smooth' }); return; } markOrdered(L); } }, 'I placed the order')),
+      h('button', { class: 'btn accent', onclick: () => { if (unmarked().length) { openWrap(); return; } if (state.groceryList.length && state.restockAsked !== planSig()) { openRestock(); return; } const why = orderProblem(); if (why) { toast(why); document.getElementById('orderCard')?.scrollIntoView({ behavior: 'smooth' }); return; } markOrdered(L); } }, 'I placed the order')),
     h('textarea', { class: 'copy', readonly: true }, text));
 }
 function markOrdered(L) {
@@ -2099,7 +2118,7 @@ function markOrdered(L) {
   state.extras = [];
   const fulfil = orderSummary();
   state.order.date = ''; state.order.window = ''; // keep pickup/delivery choice and address for next week
-  state.history.push({ date: today(), fulfil, cost: L.cost + ex, saved: L.saved, salePart: L.salePart, pantryPart: L.pantryPart, meals: state.plan.length });
+  state.history.push({ date: today(), fulfil, cost: L.cost + ex, saved: L.saved, salePart: L.salePart, pantryPart: L.pantryPart, reused: L.carriedValue, meals: state.plan.length });
   state.cooking = { date: today(), meals: state.plan.map(m => ({ rid: m.rid, type: m.type, done: false })) };
   state.plan = []; state.restockAsked = '';
   save(); tab = 'cook'; render();
@@ -2155,6 +2174,66 @@ function extrasSection() {
       h('span', { class: 'num nowrap' }, money(e.qty * (e.sale ?? e.price)))));
   }
   return box;
+}
+
+// ---------- wrapping up the last order: cooked or skipped ----------
+// Meals from the last order not marked yet. Only asked about once a new plan exists (the next order).
+const unmarked = () => state.plan.length && state.cooking ? state.cooking.meals.filter(m => !m.done && !m.skipped && RMAP[m.rid]) : [];
+// Bring a skipped meal into the next plan. Its food is still in the pantry, so only what's missing or expired is bought.
+function carryMeal(m) {
+  m.carried = true;
+  const r = RMAP[m.rid];
+  if (!state.plan.length) { if (!state.carry.includes(m.rid)) state.carry.push(m.rid); return; }
+  if (state.plan.some(x => x.rid === m.rid)) { state.plan.find(x => x.rid === m.rid).carried = true; return; }
+  // Keep the meal count: it takes the place of the last unlocked meal of the same type.
+  const same = state.plan.filter(x => x.type === r.type);
+  if (same.length >= state.household.counts[r.type]) {
+    const out = same.filter(x => !x.locked && !x.carried).pop();
+    if (out) state.plan = state.plan.filter(x => x !== out);
+  }
+  state.plan.push({ rid: m.rid, type: r.type, locked: true, carried: true, id: Math.random().toString(36).slice(2) });
+  const order = { breakfast: 0, lunch: 1, supper: 2 };
+  state.plan.sort((a, b) => order[a.type] - order[b.type]);
+}
+function uncarry(m) {
+  m.carried = false;
+  state.carry = state.carry.filter(x => x !== m.rid);
+  state.plan = state.plan.filter(x => !(x.carried && x.rid === m.rid));
+}
+function openWrap(after) {
+  const meals = unmarked();
+  if (!meals.length) { if (after) after(); return; }
+  const pick = new Map(meals.map(m => [m, 'cooked']));
+  const carry = new Map(meals.map(m => [m, true]));
+  const body = h('div', {});
+  const draw = () => body.replaceChildren(...meals.map(m => {
+    const r = RMAP[m.rid], v = pick.get(m);
+    const chip = (k, l) => h('button', { class: 'chip' + (v === k ? ' on' : ''), 'aria-pressed': v === k ? 'true' : 'false', onclick: () => { pick.set(m, k); draw(); } }, l);
+    return h('div', { class: 'card' },
+      h('div', { class: 'row' }, recipeArt(r, 'thumb'), h('div', { class: 'grow' }, h('b', {}, r.name), h('div', { class: 'row wrap seg' }, chip('cooked', '✓ Cooked'), chip('skipped', 'Skipped')))),
+      v === 'skipped' ? h('label', { class: 'row check' },
+        h('input', { type: 'checkbox', checked: carry.get(m), onchange: e => carry.set(m, e.target.checked) }),
+        h('span', {}, 'Make it next week instead. It uses the food you already have, so only missing or expired items are ordered.')) : null);
+  }));
+  const setAll = k => { for (const m of meals) pick.set(m, k); draw(); };
+  draw();
+  openSheet(h('h2', {}, 'How did last week go?'),
+    h('p', { class: 'quiet' }, meals.length + ' meal' + (meals.length > 1 ? 's' : '') + ' from your last order weren’t marked. Cooked meals come out of your pantry; skipped meals leave their food in it.'),
+    h('div', { class: 'row' }, h('button', { class: 'btn small secondary', onclick: () => setAll('cooked') }, 'All cooked'), h('button', { class: 'btn small secondary', onclick: () => setAll('skipped') }, 'All skipped')),
+    body,
+    h('div', { class: 'row', style: 'margin-top:12px' },
+      h('button', { class: 'btn accent', onclick: () => {
+        let n = 0;
+        for (const m of meals) {
+          if (pick.get(m) === 'cooked') cookMeal(m);
+          else { m.skipped = true; if (carry.get(m)) { carryMeal(m); n++; } }
+        }
+        state.wrapAsked = planSig();
+        save(); closeSheet(); render();
+        toast(n ? n + ' skipped meal' + (n > 1 ? 's' : '') + ' added to this plan. List updated.' : 'Pantry updated');
+        if (after) after();
+      } }, 'Confirm'),
+      h('button', { class: 'btn secondary', onclick: () => { state.wrapAsked = planSig(); save(); closeSheet(); render(); } }, 'Later')));
 }
 
 // ---------- grocery list sheet and the restock check before an order ----------
@@ -2295,7 +2374,7 @@ function renderSavings(main) {
   main.append(h('p', { class: 'quiet' }, 'Spent ' + money(spent) + ' across ' + state.history.length + ' orders. Savings are compared with buying the same meals at regular prices without using what you had.'));
   const t = h('table', { class: 'list' });
   for (const x of state.history.slice().reverse()) {
-    t.append(h('tr', {}, h('td', {}, x.date, h('div', { class: 'quiet' }, x.meals + ' meals' + (x.fulfil ? ' · ' + x.fulfil.split(' at ')[0].split(' to ')[0] : ''))), h('td', { class: 'num' }, money(x.cost)), h('td', { class: 'num pill-good' }, '+' + money(x.saved))));
+    t.append(h('tr', {}, h('td', {}, x.date, h('div', { class: 'quiet' }, x.meals + ' meals' + (x.fulfil ? ' · ' + x.fulfil.split(' at ')[0].split(' to ')[0] : '') + (x.reused > 0.5 ? ' · ' + money(x.reused) + ' reused from skipped meals' : ''))), h('td', { class: 'num' }, money(x.cost)), h('td', { class: 'num pill-good' }, '+' + money(x.saved))));
   }
   main.append(t);
 }
@@ -2623,7 +2702,9 @@ function renderCook(main) {
         h('div', { class: 'col' },
           h('button', { class: 'btn small' + (m.done ? ' secondary' : ''), onclick: () => openSteps(m) }, m.done ? 'View' : 'Start'),
           m.done ? null : m.skipped
-            ? h('button', { class: 'linkish', onclick: () => { m.skipped = false; save(); render(); } }, 'Undo skip')
+            ? h('div', { class: 'row' },
+              m.carried ? h('span', { class: 'quiet' }, 'In next week’s plan') : h('button', { class: 'linkish', onclick: () => { carryMeal(m); save(); render(); toast('Added to next week. It uses the food you already have.'); } }, 'Add to next week'),
+              h('button', { class: 'linkish', onclick: () => { uncarry(m); m.skipped = false; save(); render(); } }, 'Undo skip'))
             : h('div', { class: 'row' },
               h('button', { class: 'linkish', title: 'Cooked it without the steps', onclick: () => { cookMeal(m); save(); render(); toast('Marked cooked. Pantry updated.'); } }, 'Cooked'),
               h('button', { class: 'linkish', title: 'Not making it: its food stays free for next week', onclick: () => { m.skipped = true; save(); render(); toast('Skipped. Its ingredients can go into next week’s plan.'); } }, 'Skip')))));
