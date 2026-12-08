@@ -475,6 +475,22 @@ header.top.branded .week { grid-area: week; justify-self: end; text-align: right
 .rew-field > span:first-child { font-weight: 700; font-size: 14px; }
 .rew-input { font: inherit; font-size: 16px; padding: 10px 12px; border: 1px solid var(--line, #D9E1DB); border-radius: 12px; max-width: 280px; }
 .rew-field .quiet { font-size: 13px; }
+/* profile */
+.pf-card h3 { margin-top: 0; }
+.pf-field { display: flex; flex-direction: column; gap: 5px; margin: 0 0 12px; }
+.pf-label { font-weight: 600; font-size: 14px; }
+.pf-input { font: inherit; font-size: 16px; padding: 11px 13px; border: 1px solid var(--line, #D9E1DB); border-radius: 12px; background: #fff; width: 100%; box-sizing: border-box; }
+.pf-input:disabled { background: #F1F4F2; color: #5E6A62; }
+.pf-hint { font-size: 13px; }
+.pf-two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.pf-show { display: flex; align-items: center; gap: 8px; font-size: 14px; margin: 0 0 10px; }
+.auth-more { margin: 2px 0 12px; border: 1px solid var(--line, #D9E1DB); border-radius: 12px; padding: 10px 12px; }
+.auth-more summary { cursor: pointer; font-weight: 700; color: var(--brand-dark, #178A42); }
+.auth-more[open] summary { margin-bottom: 8px; }
+.auth-two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.order-status h3 { margin: 0 0 4px; }
+nav.tabs button span { white-space: nowrap; }
+@media (max-width: 420px) { nav.tabs button { font-size: 10.5px; } nav.tabs button svg { width: 22px; height: 22px; } }
 
 </style>
 </head>
@@ -1717,6 +1733,7 @@ const DEFAULT_STATE = {
 let state = load();
 // A More Rewards number given at sign-up moves into that account's saved data.
 if (session && session.rewards && !state.rewards) state.rewards = session.rewards;
+if (session && session.address && !(state.order && state.order.address && state.order.address.street)) { state.order = state.order || {}; state.order.address = Object.assign({}, session.address); }
 function load() {
   try {
     const raw = localStorage.getItem(STORE_KEY);
@@ -2231,7 +2248,7 @@ const SAMPLE_FRIDGE = [
 
 // ---------- rendering ----------
 // The open tab is kept in the address (#pantry, #list…) so a refresh stays on it.
-const TABS = ['plan', 'pantry', 'list', 'cook', 'savings', 'setup'];
+const TABS = ['plan', 'pantry', 'list', 'cook', 'savings', 'setup', 'profile'];
 const hashTab = (location.hash || '').slice(1);
 let tab = TABS.includes(hashTab) && (state.setupDone || hashTab === 'setup') ? hashTab : state.setupDone ? 'plan' : 'setup';
 const root = () => document.getElementById('app');
@@ -2255,6 +2272,7 @@ const ICONS = {
   cook: '<svg viewBox="0 0 24 24"><path d="M4 11h16v3a6 6 0 0 1-6 6h-4a6 6 0 0 1-6-6zM2 11h2M20 11h2M9 7c0-1.5 1-1.5 1-3M14 7c0-1.5 1-1.5 1-3"/></svg>',
   savings: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M14.8 9.2c-.6-.9-1.6-1.3-2.8-1.3-1.6 0-2.7.8-2.7 2s1.1 1.7 2.7 2.1 2.9.9 2.9 2.2-1.2 2.1-2.9 2.1c-1.3 0-2.4-.5-3-1.4M12 6.3v1.6M12 16.3v1.5"/></svg>',
   setup: '<svg viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>',
+  profile: '<svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 20c1.5-3.5 4.5-5 8-5s6.5 1.5 8 5"/></svg>',
 };
 
 let lastTab = null;
@@ -2270,8 +2288,9 @@ function render() {
   if (tab === 'cook') renderCook(main);
   if (tab === 'savings') renderSavings(main);
   if (tab === 'setup') renderSetup(main);
+  if (tab === 'profile') renderProfile(main);
   const tabs = h('nav', { class: 'tabs' },
-    ...[['plan', 'Plan'], ['pantry', 'Pantry'], ['list', 'List'], ['cook', 'Cook'], ['savings', 'Savings'], ['setup', 'Setup']]
+    ...[['plan', 'Plan'], ['pantry', 'Pantry'], ['list', 'List'], ['cook', 'Cook'], ['savings', 'Savings'], ['setup', 'Setup'], ['profile', 'Profile']]
       .map(([id, label]) => h('button', { class: tab === id ? 'on' : '', 'aria-current': tab === id ? 'page' : null, onclick: () => { tab = id; render(); } }, svg(ICONS[id]), h('span', {}, label))));
   const r = root();
   const keepY = tab === lastTab ? window.scrollY : 0; // same tab: stay where you are; new tab: start at the top
@@ -2303,6 +2322,12 @@ function renderAuth() {
   const field = (label, attrs) => { const i = h('input', Object.assign({ class: 'auth-input' }, attrs)); return [h('label', { class: 'auth-field' }, h('span', {}, label), i), i]; };
   const [nameF, nameI] = field('Your name', { type: 'text', autocomplete: 'name', placeholder: 'First and last name' });
   const [emailF, emailI] = field('Email', { type: 'email', autocomplete: 'email', inputmode: 'email', placeholder: 'you@example.com' });
+  const [stF, stI] = field('Street address', { type: 'text', autocomplete: 'street-address', placeholder: '123 Main Street' });
+  const [unF, unI] = field('Unit (optional)', { type: 'text', autocomplete: 'address-line2' });
+  const [ciF, ciI] = field('City', { type: 'text', autocomplete: 'address-level2', value: 'Saskatoon' });
+  const [poF, poI] = field('Postal code', { type: 'text', autocomplete: 'postal-code', placeholder: 'S7V 1A1', maxlength: '7' });
+  const addrBox = h('details', { class: 'auth-more' }, h('summary', {}, 'Add your delivery address (optional)'),
+    h('p', { class: 'quiet' }, 'Used for delivery orders. You can add or change it later in Profile.'), stF, h('div', { class: 'auth-two' }, unF, poF), ciF);
   const [rewF, rewI] = field('More Rewards card number (optional)', { type: 'text', inputmode: 'numeric', autocomplete: 'off', placeholder: 'On the back of your card or in the app' });
   // Password boxes with a Show / Hide button. Sign up also asks for the password twice.
   const EYE = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
@@ -2336,12 +2361,18 @@ function renderAuth() {
       if (pw !== pw2I.value) { err.textContent = 'The two passwords don’t match.'; pw2I.value = ''; pw2I.focus(); return; }
       const rewards = rewI.value.replace(/[\s-]/g, '');
       if (rewards && !/^\d{8,20}$/.test(rewards)) { err.textContent = 'Your More Rewards number should be digits only.'; return; }
+      let address = null;
+      if (stI.value.trim()) {
+        const pc = poI.value.toUpperCase().replace(/\s+/g, ''), postal = pc.length === 6 ? pc.slice(0, 3) + ' ' + pc.slice(3) : pc;
+        if (!POSTAL.test(postal)) { err.textContent = 'Enter a valid postal code (e.g. S7V 1A1), or leave the address blank.'; addrBox.open = true; return; }
+        address = { street: stI.value.trim(), unit: unI.value.trim(), city: ciI.value.trim() || 'Saskatoon', postal, notes: '' };
+      }
       if (accounts[email]) { err.textContent = 'There’s already an account for that email on this device. Log in instead.'; return; }
       const salt = Math.random().toString(36).slice(2) + Date.now().toString(36);
       accounts[email] = { name, salt, hash: await hashPassword(pw, salt), created: today() };
       writeJSON(ACCOUNTS_KEY, accounts);
       if (guestData && bring.checked) { try { localStorage.setItem(BASE_KEY + ':' + email, JSON.stringify(guestData)); } catch (x) { /* ignore */ } }
-      startSession(Object.assign({ email, name }, rewards ? { rewards } : {}));
+      startSession(Object.assign({ email, name }, rewards ? { rewards } : {}, address ? { address } : {}));
     } else {
       const a = accounts[email];
       if (!a || a.hash !== await hashPassword(pw, a.salt)) { err.textContent = 'That email and password don’t match an account on this device.'; pwI.value = ''; return; }
@@ -2358,7 +2389,7 @@ function renderAuth() {
           h('button', { role: 'tab', 'aria-selected': isUp ? 'true' : 'false', class: isUp ? 'on' : '', onclick: () => { authMode = 'signup'; renderAuth(); } }, 'Create account'),
           h('button', { role: 'tab', 'aria-selected': !isUp ? 'true' : 'false', class: !isUp ? 'on' : '', onclick: () => { authMode = 'login'; renderAuth(); } }, 'Log in')),
         h('form', { onsubmit: submit, novalidate: true },
-          isUp ? nameF : null, emailF, pwF, isUp ? pw2F : null, isUp ? rewF : null,
+          isUp ? nameF : null, emailF, pwF, isUp ? pw2F : null, isUp ? rewF : null, isUp ? addrBox : null,
           isUp && guestData ? h('label', { class: 'auth-bring' }, bring, h('span', {}, 'Bring over the plan and pantry already on this device')) : null,
           err,
           h('button', { class: 'btn auth-submit', type: 'submit' }, isUp ? 'Create account' : 'Log in'),
@@ -2369,16 +2400,59 @@ function renderAuth() {
         h('p', { class: 'quiet' }, 'Prototype: accounts are saved on this device only, and each one keeps its own plan and pantry. Signing in on other devices comes with the full version.'))));
   window.scrollTo(0, 0);
 }
-function accountCard() {
-  if (!session) return null;
-  const rew = h('input', { type: 'text', inputmode: 'numeric', class: 'rew-input', value: state.rewards || '', placeholder: 'Card number', 'aria-label': 'More Rewards card number',
-    onchange: e => { const v = e.target.value.replace(/[\s-]/g, ''); if (v && !/^\d{8,20}$/.test(v)) { toast('Digits only, please'); e.target.value = state.rewards || ''; return; } state.rewards = v; if (session.rewards) { delete session.rewards; writeJSON(SESSION_KEY, session); } save(); toast(v ? 'More Rewards card saved' : 'More Rewards card removed'); } });
-  return h('div', { class: 'card account-wrap' }, h('div', { class: 'account-card' },
-    h('div', { class: 'grow' }, ...(session.guest
-      ? [h('b', {}, 'Testing without an account'), h('div', { class: 'quiet' }, 'Your plan and pantry are saved in this browser.')]
-      : [h('b', {}, 'Signed in as ' + session.name), h('div', { class: 'quiet' }, session.email)])),
-    h('button', { class: 'btn small secondary', onclick: signOut }, session.guest ? 'Sign up or log in' : 'Sign out')),
-    h('label', { class: 'rew-field' }, h('span', {}, 'More Rewards card'), rew, h('span', { class: 'quiet' }, 'Optional. Claude makes sure it’s linked when it places your order, so you earn points.')));
+function renderProfile(main) {
+  const accounts = readJSON(ACCOUNTS_KEY, {});
+  const acct = session && session.email ? accounts[session.email] : null;
+  const dropSessionCopy = k => { if (session && session[k]) { delete session[k]; writeJSON(SESSION_KEY, session); } };
+  const field = (label, input, hint) => h('label', { class: 'pf-field' }, h('span', { class: 'pf-label' }, label), input, hint ? h('span', { class: 'quiet pf-hint' }, hint) : null);
+  const inp = (attrs) => h('input', Object.assign({ class: 'pf-input', type: 'text' }, attrs));
+  main.append(h('h2', {}, 'Your profile'));
+  // Account
+  if (acct) {
+    const nameI = inp({ value: acct.name, autocomplete: 'name', onchange: e => { const v = e.target.value.trim(); if (!v) { e.target.value = acct.name; return; } acct.name = v; accounts[session.email] = acct; writeJSON(ACCOUNTS_KEY, accounts); session.name = v; writeJSON(SESSION_KEY, session); toast('Name saved'); } });
+    main.append(h('div', { class: 'card pf-card' }, h('h3', {}, 'Account'),
+      field('Name', nameI),
+      field('Email', inp({ value: session.email, disabled: true }), 'Your email signs you in, so it can’t be changed here.'),
+      h('div', { class: 'row', style: 'margin-top:6px' }, h('button', { class: 'btn secondary', onclick: signOut }, 'Sign out'))));
+  } else {
+    main.append(h('div', { class: 'card pf-card' }, h('h3', {}, 'Account'),
+      h('p', { class: 'quiet' }, 'You’re testing without an account. Your plan and pantry are saved in this browser.'),
+      h('button', { class: 'btn', onclick: signOut }, 'Sign up or log in')));
+  }
+  // More Rewards
+  const rew = inp({ inputmode: 'numeric', value: state.rewards || '', placeholder: 'Card number', onchange: e => { const v = e.target.value.replace(/[\s-]/g, ''); if (v && !/^\d{8,20}$/.test(v)) { toast('Digits only, please'); e.target.value = state.rewards || ''; return; } state.rewards = v; dropSessionCopy('rewards'); save(); toast(v ? 'More Rewards card saved' : 'More Rewards card removed'); } });
+  main.append(h('div', { class: 'card pf-card' }, h('h3', {}, 'More Rewards'),
+    field('Card number', rew, 'Optional. Claude makes sure it’s linked to your Save-On account when it places your order, so you earn points.')));
+  // Delivery address
+  const a = state.order.address;
+  const setA = k => e => { a[k] = e.target.value.trim(); dropSessionCopy('address'); save(); toast('Address saved'); };
+  const postal = inp({ value: a.postal, autocomplete: 'postal-code', placeholder: 'S7V 1A1', maxlength: '7', onchange: e => {
+    const v = e.target.value.toUpperCase().replace(/\s+/g, ''), pc = v.length === 6 ? v.slice(0, 3) + ' ' + v.slice(3) : v;
+    if (pc && !POSTAL.test(pc)) { toast('Enter a valid postal code (e.g. S7V 1A1)'); e.target.value = a.postal; return; }
+    a.postal = pc; e.target.value = pc; dropSessionCopy('address'); save(); toast('Address saved'); } });
+  main.append(h('div', { class: 'card pf-card' }, h('h3', {}, 'Delivery address'),
+    field('Street address', inp({ value: a.street, autocomplete: 'street-address', placeholder: '123 Main Street', onchange: setA('street') })),
+    h('div', { class: 'pf-two' }, field('Unit (optional)', inp({ value: a.unit, onchange: setA('unit') })), field('Postal code', postal)),
+    field('City', inp({ value: a.city, autocomplete: 'address-level2', onchange: setA('city') })),
+    field('Delivery notes (optional)', inp({ value: a.notes, placeholder: 'Side door, buzz 12, leave on porch…', onchange: setA('notes') }), 'Someone needs to be home for delivery, unless your notes say who can accept it.')));
+  // Change password
+  if (acct) {
+    const cur = inp({ type: 'password', autocomplete: 'current-password' }), nw = inp({ type: 'password', autocomplete: 'new-password', placeholder: 'At least 8 characters' }), nw2 = inp({ type: 'password', autocomplete: 'new-password' });
+    const show = h('label', { class: 'pf-show' }, h('input', { type: 'checkbox', onchange: e => { for (const i of [cur, nw, nw2]) i.type = e.target.checked ? 'text' : 'password'; } }), ' Show passwords');
+    const msg = h('p', { class: 'auth-err', role: 'alert' });
+    main.append(h('div', { class: 'card pf-card' }, h('h3', {}, 'Change password'),
+      field('Current password', cur), field('New password', nw), field('Verify new password', nw2), show, msg,
+      h('button', { class: 'btn', onclick: async () => {
+        msg.textContent = '';
+        if (acct.hash !== await hashPassword(cur.value, acct.salt)) { msg.textContent = 'Your current password isn’t right.'; return; }
+        if (nw.value.length < 8) { msg.textContent = 'Use at least 8 characters for your new password.'; return; }
+        if (nw.value !== nw2.value) { msg.textContent = 'The two new passwords don’t match.'; return; }
+        acct.salt = Math.random().toString(36).slice(2) + Date.now().toString(36);
+        acct.hash = await hashPassword(nw.value, acct.salt);
+        accounts[session.email] = acct; writeJSON(ACCOUNTS_KEY, accounts);
+        cur.value = nw.value = nw2.value = ''; toast('Password changed');
+      } }, 'Change password')));
+  }
 }
 
 function renderPlan(main) {
@@ -2651,8 +2725,6 @@ function renderList(main) {
       h('div', { class: 'card' }, h('div', { class: 'stat' }, money(L.saved)), h('div', { class: 'label' }, 'Saved')),
       h('div', { class: 'card' }, h('div', { class: 'stat' }, String(buy.length + orderExtras().length)), h('div', { class: 'label' }, 'Items'))),
     ...(ex > 0 ? [h('p', { class: 'quiet' }, 'Includes ' + money(ex) + ' of grocery-list and other items.')] : []),
-    h('div', { class: 'row place-top' }, h('button', { class: 'btn accent place-btn', onclick: () => tryPlaceOrder(L) }, '🛒 Place order · ' + money(L.cost + ex))),
-    ...(L.cost + ex < MIN_ORDER ? [h('p', { class: 'min-warn' }, '⚠️ Save-On’s minimum online order is ' + money(MIN_ORDER) + '. Add ' + money(MIN_ORDER - L.cost - ex) + ' more.')] : []),
     ...(SHORT.length ? [shortCard(SHORT)] : []),
     h('div', { class: 'savebar' }, 'Savings: ', money(L.salePart), ' from this week’s sales, ', money(L.pantryPart), ' from fresh food you already have' + (L.carriedValue > 0.5 ? ' (including meals you skipped last week)' : '') + '.' + (L.shelfPart > 0.5 ? ' Shelf-stable pantry food (' + money(L.shelfPart) + ') is used too but not counted, since it keeps.' : '')));
   if (unmarked().length) {
@@ -2795,6 +2867,7 @@ function buildOrder(L) {
       'Set each item’s substitution: allowSubstitutes true = Allow Substitutions with Shopper’s Choice; false = do not allow.',
       'Book ' + fulfilment.summary + '. If that timeslot is full, ask the user before picking another.',
       'The order must be at least $' + MIN_ORDER + ' before fees and taxes.',
+      'When the cart is ready, write back to this order: status "in_cart", fulfilment.actualFee (the pickup or delivery fee Save-On shows for the booked slot) and totals.cartTotal (Save-On’s estimated total).',
       'Stop at checkout and show the user the cart and total. Only the user confirms and pays.',
     ],
   };
@@ -3199,7 +3272,7 @@ const isWeekend = iso => { const d = new Date(iso + 'T12:00:00').getDay(); retur
 // Pickup: $1.95 weekdays, $2.95 weekends, plus GST. Delivery fees vary by timeslot (shown at Save-On checkout).
 function fulfilFee() {
   const o = state.order;
-  if (o.method === 'delivery') return { amount: null, label: 'Delivery fee depends on the timeslot (shown at Save-On checkout)' };
+  if (o.method === 'delivery') return { amount: null, label: 'Delivery fee depends on the timeslot. Claude finds the exact fee when it books your slot and tells you before you pay' };
   const amt = o.date && isWeekend(o.date) ? 2.95 : 1.95;
   return { amount: amt, label: 'Pickup fee ' + money(amt) + ' + GST' + (o.date ? '' : ' ($2.95 on weekends)') };
 }
@@ -3328,7 +3401,7 @@ function renderSetup(main) {
   const chips = (list, arr) => h('div', { class: 'row wrap' }, ...list.map(([id, label]) =>
     h('button', { class: 'chip' + (arr.includes(id) ? ' on' : ''), onclick: () => { const i = arr.indexOf(id); i >= 0 ? arr.splice(i, 1) : arr.push(id); save(); render(); } }, label)));
   main.append(
-    accountCard(), installCard() || '',
+    installCard() || '',
     h('h2', {}, 'Your household'),
     h('div', { class: 'card' }, h('h3', {}, 'Meals this week and who’s eating'),
       ...TYPES.map(([type, label]) => h('div', { style: 'margin:10px 0' },
@@ -3655,8 +3728,30 @@ function storeLink(p) {
 }
 
 // ---------- cook this week ----------
+// The latest order, with what Claude reported back (status, the real fee, Save-On's total).
+function lastOrderCard() {
+  const last = (state.orders || [])[(state.orders || []).length - 1];
+  if (!last) return null;
+  const STATUS = { new: 'Sent to Claude', in_cart: 'In your Save-On cart, waiting for you to pay', placed: 'Placed with Save-On-Foods' };
+  const info = h('div', { class: 'quiet' }, last.sent ? 'Checking for updates from Claude…' : 'Not sent yet: copy it to Claude.');
+  const card = h('div', { class: 'card order-status' }, h('h3', {}, '🧾 Order ' + last.id), info,
+    h('button', { class: 'linkish', onclick: () => openOrderSent({ id: last.id, claudeText: last.text }, last.sent) }, 'View or copy the order'));
+  if (last.sent) getDb().then(async db => {
+    if (!db) { info.textContent = 'Sent to Claude.'; return; }
+    try {
+      const d = await db.doc('orders/' + last.id).get();
+      const r = d && typeof d.data === 'function' ? d.data() : d;
+      if (!r) { info.textContent = 'Sent to Claude.'; return; }
+      const f = r.fulfilment || {}, t = r.totals || {};
+      info.replaceChildren(h('div', {}, STATUS[r.status] || r.status),
+        f.actualFee != null ? h('div', {}, (f.method === 'delivery' ? 'Delivery' : 'Pickup') + ' fee: ' + money(Number(f.actualFee))) : h('div', {}, f.feeNote || ''),
+        t.cartTotal != null ? h('div', {}, 'Save-On total: ' + money(Number(t.cartTotal))) : null);
+    } catch (e) { info.textContent = 'Sent to Claude.'; }
+  });
+  return card;
+}
 function renderCook(main) {
-  main.append(h('h2', {}, 'Cook this week'));
+  main.append(h('h2', {}, 'Cook this week'), lastOrderCard());
   const c = state.cooking;
   if (!c || !c.meals.length) {
     main.append(h('p', { class: 'muted' }, 'Once you place an order from the List tab, your meals show up here with step-by-step instructions.'));
