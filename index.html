@@ -223,6 +223,19 @@ label.check .col .counter button { width: 30px; height: 30px; }
 .order-sub .del-btn svg { width: 15px; height: 15px; }
 .order-row.compact .order-check input { width: 20px; height: 20px; }
 .order-meta .brand-txt { color: #3E4A43; font-weight: 500; }
+/* "Already in your kitchen" highlight */
+.pantry-win { background: linear-gradient(135deg, #E7F3E9 0%, #F4F9EF 100%); border: 2px solid #8CC49A; }
+.pantry-win .win-head { display: flex; gap: 12px; align-items: center; }
+.pantry-win .win-ico { font-size: 30px; line-height: 1; }
+.pantry-win h3 { margin: 0; color: #1F5A35; }
+.pantry-win .win-sub { font-size: 13px; color: #3E5C48; margin-top: 2px; }
+.pantry-win .win-amt { text-align: right; flex: none; }
+.pantry-win .win-big { font-size: 24px; font-weight: 800; color: #1F7A3E; line-height: 1.1; }
+.pantry-win .win-lbl { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: #3E5C48; }
+.pantry-win .win-title { font-size: 13px; font-weight: 700; color: #1F5A35; margin: 12px 0 6px; }
+.pantry-win .win-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.pantry-win .win-chip { background: #fff; border: 1px solid #B9DCC1; border-radius: 999px; padding: 4px 10px; font-size: 13px; color: #2C4A37; }
+.pantry-win .win-chip span { color: #5E7C68; }
 
 </style>
 </head>
@@ -2137,7 +2150,15 @@ function amountPicker(pk, unit, initial, single) {
     unit === 'packs' ? null : h('div', { class: 'row' }, h('label', { class: 'field grow' }, 'Or exact amount', qty), h('span', { class: 'quiet' }, unit)));
   return { el, value: () => qty.value === '' ? NaN : Number(qty.value), set: v => setQty(v), qty };
 }
-const nameOfPid = pid => (typeof GENERIC !== 'undefined' && GENERIC[pid]) || shortName(PMAP[pid].name);
+// A plain ingredient name: "Western Family - Large White Eggs, 12" → "Large White Eggs"; "Carrots - Cello Bag, 2lb" → "Carrots".
+const NAME_FIX = { carrots: 'Carrots', tomato: 'Roma tomatoes', almondmilk: 'Unsweetened almond milk', buns: 'Hamburger buns', honey: 'Liquid honey', mushrooms: 'White mushrooms', chickpeas: 'Chickpeas', vegbroth: 'Vegetable broth', turkey: 'Sliced turkey breast', ham: 'Sliced ham', pepperoni: 'Pepperoni', granola: 'Granola', couscous: 'Couscous', ricenoodles: 'Rice noodles', berries: 'Frozen mixed berries', garlic: 'Garlic', coleslaw: 'Coleslaw mix', breadcrumbs: 'Bread crumbs', corntortilla: 'Corn tortillas' };
+function nameOfPid(pid) {
+  if (NAME_FIX[pid]) return NAME_FIX[pid];
+  if (typeof GENERIC !== 'undefined' && GENERIC[pid]) return GENERIC[pid];
+  const [a, b] = splitName(PMAP[pid].name);
+  const first = a && !brandKind(PMAP[pid].name, 'x') && !STORE_BRANDS.has(a.toLowerCase()) ? a : (b || a);
+  return first.replace(/\s*[,(].*$/, '').replace(/\s+\d.*$/, '') || shortName(PMAP[pid].name);
+}
 // Set how much is left of one pantry item: a share of a package or an exact amount.
 function openAmount(pid, other) {
   const p = pid ? PMAP[pid] : null, pk = pid ? (prod(pid).size || p.size) : 1;
@@ -2275,7 +2296,7 @@ function renderList(main) {
         h('div', { class: 'quiet' }, inc.length + ' item' + (inc.length === 1 ? '' : 's') + ' · ' + money(listTotal()) + '. Things you marked empty, staples that ran out and anything you added are included automatically. Tap Review to untick what you don’t need this time.')),
       h('button', { class: 'btn small', onclick: openRestock }, 'Review')));
   } else main.append(h('p', {}, groceryButton()));
-  main.append(extrasSection(), h('h2', {}, 'For your meals'));
+  main.append(extrasSection(), pantryWinCard(L), h('h2', {}, 'For your meals'));
   let aisle = '';
   const t = h('div', { class: 'order-list' });
   const setAdj = (pid, v) => { const it = listAdj(); if (v == null) delete it[pid]; else it[pid] = v; save(); render(); };
@@ -2303,8 +2324,6 @@ function renderList(main) {
           r.off ? null : delBtn(() => setAdj(r.p.id, { off: true }), r.p.name)))));
   }
   main.append(t);
-  const covered = L.rows.filter(r => r.planPacks === 0 && !r.changed);
-  if (covered.length) main.append(h('p', { class: 'quiet' }, 'Already covered by your pantry: ' + covered.map(r => r.p.name).join(', ') + '.'));
   main.append(orderSection());
   const text = [orderSummary(), '', ...buy.map(r => `☐ ${r.p.name} × ${r.packs}`), ...orderExtras().map(e => `☐ ${e.name} × ${e.qty}`)].join('\n');
   main.append(
@@ -2378,6 +2397,25 @@ function qtyControl(value, onChange, min = 1) {
     h('button', { 'aria-label': 'One less', onclick: () => onChange(Math.max(min, value - 1)) }, '−'),
     input,
     h('button', { 'aria-label': 'One more', onclick: () => onChange(value + 1) }, '+'));
+}
+
+// The pantry feature, front and centre: what this order doesn't need to buy because you already have it.
+function pantryWinCard(L) {
+  const covered = L.rows.filter(r => r.planPacks === 0 && !r.changed && r.fromPantry > 0);
+  const partly = L.rows.filter(r => r.planPacks > 0 && r.fromPantry > 0);
+  if (!covered.length && !partly.length) return null;
+  const val = r => r.fromPantry * r.p.price / r.p.size;
+  const fullVal = covered.reduce((t, r) => t + val(r), 0), partVal = partly.reduce((t, r) => t + val(r), 0);
+  const chip = r => h('span', { class: 'win-chip' }, h('b', {}, nameOfPid(r.p.id)), ' ', h('span', {}, fmtQty(r.fromPantry, r.p.unit)));
+  return h('div', { class: 'card pantry-win' },
+    h('div', { class: 'win-head' }, h('div', { class: 'win-ico' }, '♻️'),
+      h('div', { class: 'grow' }, h('h3', {}, 'Already in your kitchen'),
+        h('div', { class: 'win-sub' }, 'Your meals use food you already have, so this order skips it. Amounts shown are what the meals will use.')),
+      h('div', { class: 'win-amt' }, h('div', { class: 'win-big' }, money(L.pantryPart)), h('div', { class: 'win-lbl' }, 'saved'))),
+    covered.length ? h('div', {}, h('div', { class: 'win-title' }, 'Fully covered · ' + covered.length + ' item' + (covered.length > 1 ? 's' : '') + ' you won’t buy'),
+      h('div', { class: 'win-chips' }, ...covered.map(chip))) : null,
+    partly.length ? h('div', {}, h('div', { class: 'win-title' }, 'Partly covered · buying less of ' + partly.length + ' item' + (partly.length > 1 ? 's' : '')),
+      h('div', { class: 'win-chips' }, ...partly.map(chip))) : null);
 }
 
 // ---------- other Save-On items added to the order ----------
