@@ -293,6 +293,62 @@ input[type=checkbox] { accent-color: var(--brand-dark); }
 .install-card h3 { padding-right: 40px; }
 .install-x { position: absolute; top: 10px; right: 10px; width: 34px; height: 34px; border-radius: 50%; border: 0; background: rgba(23,36,28,.07); color: #17241C; font-weight: 700; cursor: pointer; }
 
+/* ---------- Computer screens: sidebar menu, wider content, cards side by side ---------- */
+@media (min-width: 900px) {
+  #app { display: grid; grid-template-columns: 232px minmax(0, 1fr); grid-template-areas: "banner banner" "header header" "nav main"; min-height: 100vh; }
+  #app > .banner { grid-area: banner; }
+  #app > header.top { grid-area: header; border-radius: 0; padding: 14px 32px; box-shadow: 0 1px 0 rgba(0,0,0,.06); }
+  #app > header.top .logo-lockup .lockup { height: 42px; }
+  #app > header.top .week { font-size: 15px; }
+  #app > nav.tabs { grid-area: nav; position: sticky; top: 0; left: auto; right: auto; bottom: auto; align-self: start; height: 100vh; z-index: 3;
+    flex-direction: column; justify-content: flex-start; gap: 4px; padding: 22px 14px; background: #fff; backdrop-filter: none;
+    border-top: 0; border-right: 1px solid rgba(23,36,28,.08); box-shadow: none; }
+  #app > nav.tabs button { flex: none; flex-direction: row; justify-content: flex-start; gap: 14px; padding: 12px 16px; font-size: 15px; font-weight: 600; color: #4E5A52; border-radius: 12px; }
+  #app > nav.tabs button:hover { background: #F1F6F2; color: var(--ink); }
+  #app > nav.tabs button.on { background: var(--brand-tint, #E8F7EE); color: var(--brand-dark, #178A42); }
+  #app > nav.tabs .ico svg, #app > nav.tabs svg { width: 22px; height: 22px; }
+  #app > main { grid-area: main; width: 100%; max-width: 1180px; margin: 0 auto; padding: 26px 40px 64px; box-sizing: border-box; }
+  main h2 { font-size: 22px; }
+  main h2:first-child { margin-top: 4px; }
+  main > p.quiet { max-width: 760px; }
+
+  /* tabs made of cards: two columns, headings and notes span the full width */
+  main.tab-plan, main.tab-cook, main.tab-setup, main.tab-pantry { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 18px; align-items: start; align-content: start; }
+  main.tab-plan > *, main.tab-cook > *, main.tab-setup > *, main.tab-pantry > * { grid-column: 1 / -1; min-width: 0; }
+  main.tab-plan > .card.meal, main.tab-cook > .card.meal, main.tab-setup > .card:not(.install-card), main.tab-pantry > .card { grid-column: auto; }
+  main.tab-plan > .card.meal, main.tab-cook > .card.meal { align-self: stretch; }
+  main.tab-pantry > .card:only-of-type { grid-column: 1 / -1; }
+  .card.meal .photo.thumb { width: 96px; height: 96px; }
+  .card.meal h3 { font-size: 17px; }
+
+  /* the order reads best as one wide list */
+  #app > main.tab-list, #app > main.tab-savings { max-width: 960px; }
+  .order-row.compact .order-name { font-size: 16px; }
+
+  .btn, button, .linkish, .chip, label { cursor: pointer; }
+  .card { transition: box-shadow .15s; }
+  .card.meal:hover { box-shadow: 0 10px 26px rgba(23,36,28,.10); }
+
+  /* pop-ups become centred windows instead of sheets that slide up from the bottom */
+  .sheet { align-items: center; padding: 32px; }
+  .sheet .panel { max-width: 680px; max-height: 86vh; border-radius: 22px; padding: 18px 24px 26px; }
+  .sheet-top { border-radius: 22px 22px 0 0; margin: -18px -24px 8px; padding: 12px 14px 8px 24px; top: -18px; }
+  .sheet-top::before { visibility: hidden; }
+
+  .toast { bottom: 32px; left: calc(50% + 116px); }
+}
+@media (min-width: 1500px) {
+  #app > main { max-width: 1400px; }
+  main.tab-plan, main.tab-cook { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (min-width: 900px) {
+  main .pantry-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 14px; }
+  main .pantry-list .pantry-row { margin: 6px 0; align-items: center; }
+  main .pantry-list .pantry-row .col { flex-direction: row; gap: 8px; }
+  .sheet-top { min-height: 0; padding-top: 10px; padding-bottom: 4px; }
+}
+@media (min-width: 1500px) { main .pantry-list { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+
 </style>
 </head>
 <body>
@@ -2051,7 +2107,9 @@ const ICONS = {
 
 let lastTab = null;
 function render() {
-  const main = h('main', {});
+  const main = h('main', { class: 'tab-' + tab });
+  const ap = main.append.bind(main); // skip empty pieces (a card that has nothing to show returns null)
+  main.append = (...kids) => ap(...kids.flat().filter(k => k != null && k !== false));
   if (tab === 'plan') renderPlan(main);
   if (tab === 'pantry') renderPantry(main);
   if (tab === 'list') renderList(main);
@@ -2135,7 +2193,7 @@ function renderPantry(main) {
   main.append(
     h('h2', {}, 'What you have'),
     h('p', { class: 'quiet' }, 'Add what you have once. After that, everything you order through P2P is added for you, and each recipe takes out what it uses when you cook it.'),
-    h('div', { class: 'row wrap' }, groceryButton(), has ? h('button', { class: 'btn secondary', onclick: () => document.getElementById('addSection')?.scrollIntoView({ behavior: 'smooth' }) }, '+ Add items') : null));
+    h('div', { class: 'row wrap' }, groceryButton()));
   if (!has) { main.append(...adders, h('p', { class: 'muted' }, 'Nothing in your pantry yet.')); return; }
   const totals = pantryTotals(), reserved = reservedTotals();
   const old = {}; for (const i of state.pantry) if (expired(i)) old[i.pid] = true;
@@ -2300,7 +2358,7 @@ function addForm() {
         state.other.push({ sku: chosen.sku, name: chosen.label, left: q / chosen.size, added: today() });
       }
       save(); render(); toast('Added ' + shortName(chosen.label));
-    } }, 'Add'));
+    } }, 'Add to pantry'));
 }
 async function onScanFiles(ev) {
   const files = Array.from(ev.target.files || []);
