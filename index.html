@@ -1930,6 +1930,7 @@ const ICONS = {
   setup: '<svg viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>',
 };
 
+let lastTab = null;
 function render() {
   const main = h('main', {});
   if (tab === 'plan') renderPlan(main);
@@ -1942,11 +1943,13 @@ function render() {
     ...[['plan', 'Plan'], ['pantry', 'Pantry'], ['list', 'List'], ['cook', 'Cook'], ['savings', 'Savings'], ['setup', 'Setup']]
       .map(([id, label]) => h('button', { class: tab === id ? 'on' : '', 'aria-current': tab === id ? 'page' : null, onclick: () => { tab = id; render(); } }, svg(ICONS[id]), h('span', {}, label))));
   const r = root();
+  const keepY = tab === lastTab ? window.scrollY : 0; // same tab: stay where you are; new tab: start at the top
+  lastTab = tab;
   r.replaceChildren(
     h('div', { class: 'banner' }, 'Prototype · Save-On-Foods Brighton prices from ' + PRICE_DATE + ' · not affiliated with Save-On-Foods'),
     brandHeader(),
     main, tabs);
-  window.scrollTo(0, 0);
+  window.scrollTo(0, keepY);
 }
 
 function renderPlan(main) {
@@ -2489,7 +2492,7 @@ function orderSection() {
   const card = h('div', { class: 'card', id: 'orderCard' },
     h('h3', {}, 'Pickup or delivery'),
     h('div', { class: 'row wrap' }, ...[['pickup', '🏬 Pickup'], ['delivery', '🚚 Free delivery']].map(([m, l]) =>
-      h('button', { class: 'chip' + (o.method === m ? ' on' : ''), 'aria-pressed': o.method === m ? 'true' : 'false', onclick: () => { o.method = m; save(); render(); setTimeout(() => document.getElementById('orderCard')?.scrollIntoView(), 0); } }, l))),
+      h('button', { class: 'chip' + (o.method === m ? ' on' : ''), 'aria-pressed': o.method === m ? 'true' : 'false', onclick: () => { o.method = m; save(); render(); } }, l))),
     o.method === 'pickup'
       ? h('p', { class: 'quiet' }, 'Pick up at ' + STORE_ADDR + '.')
       : h('div', {},
@@ -2502,11 +2505,11 @@ function orderSection() {
         h('p', { class: 'quiet' }, 'Your address stays on this device. Prototype only: the grocer’s real delivery area, minimums and fees would apply.')),
     h('h3', {}, (o.method === 'delivery' ? 'Delivery' : 'Pickup') + ' date'),
     h('div', { class: 'days' }, ...nextDays(7).map(d => { const iso = localISO(d);
-      return h('button', { class: 'chip day' + (o.date === iso ? ' on' : ''), 'aria-pressed': o.date === iso ? 'true' : 'false', onclick: () => { o.date = iso; save(); render(); setTimeout(() => document.getElementById('orderCard')?.scrollIntoView(), 0); } },
+      return h('button', { class: 'chip day' + (o.date === iso ? ' on' : ''), 'aria-pressed': o.date === iso ? 'true' : 'false', onclick: () => { o.date = iso; save(); render(); } },
         h('b', {}, d.toLocaleDateString('en-CA', { weekday: 'short' })), d.toLocaleDateString('en-CA', { month: 'short', day: 'numeric' })); })),
     h('h3', {}, 'Time window'),
     h('div', { class: 'row wrap' }, ...WINDOWS.map(([k, l, t]) =>
-      h('button', { class: 'chip' + (o.window === k ? ' on' : ''), 'aria-pressed': o.window === k ? 'true' : 'false', onclick: () => { o.window = k; save(); render(); setTimeout(() => document.getElementById('orderCard')?.scrollIntoView(), 0); } }, l + ' · ' + t))),
+      h('button', { class: 'chip' + (o.window === k ? ' on' : ''), 'aria-pressed': o.window === k ? 'true' : 'false', onclick: () => { o.window = k; save(); render(); } }, l + ' · ' + t))),
     summary);
   return card;
 }
@@ -2590,7 +2593,7 @@ function termEditor(key, placeholder, note) {
     v = v.trim().replace(/\s+/g, ' '); if (!v) return;
     if (!hh[key].some(x => x.toLowerCase() === v.toLowerCase())) hh[key].push(v);
     for (const k in hasCache) delete hasCache[k];
-    save(); render(); setTimeout(() => document.getElementById('term-' + key)?.scrollIntoView({ block: 'center' }), 0);
+    save(); render();
     const n = RECIPES.filter(r => recipeHas(r, v, key === 'customAllergies')).length;
     toast(n ? n.toLocaleString() + ' recipes with ' + v.toLowerCase() + ' are now left out' : 'No current recipes use ' + v.toLowerCase());
   };
