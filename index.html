@@ -168,6 +168,13 @@ nav.tabs button.on { color: var(--primary); background: var(--sage); }
 .toast { border-radius: 12px; box-shadow: 0 8px 20px rgba(0,0,0,.2); font-weight: 600; }
 :focus-visible { outline: 3px solid var(--leaf); outline-offset: 2px; }
 
+/* pantry, grocery list and cook additions */
+.col { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+.col .row { gap: 10px; }
+label.check { cursor: pointer; align-items: center; gap: 12px; margin: 8px 0; }
+label.check input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--green, #1F3B2D); flex: none; }
+.seg { margin-top: 6px; }
+
 </style>
 </head>
 <body>
@@ -1376,7 +1383,7 @@ const DEFAULT_STATE = {
   household: {
     people: { breakfast: 4, lunch: 2, supper: 4 },
     counts: { breakfast: 2, lunch: 4, supper: 5 },
-    allergens: [], diets: [], goals: ['quick'], maxTime: 40, reuse: 60, quality: 40,
+    allergens: [], diets: [], goals: ['quick'], maxTime: 40, reuse: 60, quality: 40, brands: 'store',
   },
   pantry: [],
   plan: [],
@@ -1389,6 +1396,8 @@ const DEFAULT_STATE = {
   extras: [],
   order: { method: 'pickup', date: '', window: '', address: { street: '', unit: '', city: 'Saskatoon', postal: '', notes: '' } },
   other: [],
+  groceryList: [],
+  restockAsked: '',
   brand: { on: false, name: '', primary: '#1F3B2D', accent: '#A8501A' },
   dataVersion: 2,
 };
@@ -1424,7 +1433,13 @@ function prod(id) {
   let p = base;
   const ch = state.choice && state.choice[id];
   if (ch) p = Object.assign({}, base, ch, { chosen: true });
-  else if ((state.household.quality ?? 40) >= 70 && typeof PREMIUM !== 'undefined' && PREMIUM[id]) p = Object.assign({}, base, PREMIUM[id], { premium: true });
+  else {
+    if ((state.household.quality ?? 40) >= 70 && typeof PREMIUM !== 'undefined' && PREMIUM[id]) p = Object.assign({}, base, PREMIUM[id], { premium: true });
+    // Store brand or name brand: swap to the cheapest product of the wanted kind when the current one is the other kind.
+    const mode = state.household.brands || 'store';
+    const kind = brandKind(p.name, base.aisle);
+    if (kind && kind !== mode) { const alt = brandPick(id, mode); if (alt) p = Object.assign({}, base, alt, { brandPick: mode }); }
+  }
   const edit = state.priceEdits[id];
   if (edit && !ch) p = Object.assign({}, p, { price: edit.price, sale: edit.sale });
   return (prodCache[id] = p);
@@ -1435,8 +1450,45 @@ const shortName = n => n.replace(/^[^-]+ - /, '').replace(/\s*[,(].*$/, '');
 // Each item: [sku, name, aisle, size, unit, regular price, sale price or null, linked ingredient id or null]
 let CATALOG = null;
 try {
-  fetch('catalog.json').then(r => r.ok ? r.json() : null).then(j => { if (j && j.items) { CATALOG = j; if (tab === 'pantry' || tab === 'list') render(); } }).catch(() => {});
+  fetch('catalog.json').then(r => r.ok ? r.json() : null).then(j => { if (j && j.items) { CATALOG = j; indexCatalog(); prodCache = {}; if (!document.getElementById('sheet')) render(); } }).catch(() => {});
 } catch (e) { /* no catalogue: search falls back to recipe ingredients */ }
+// ---------- store brand or name brand ----------
+// Save-On's own brands. A product's brand is the part of its name before " - ".
+const STORE_BRANDS = new Set(['western family', 'only goodness', 'save-on-foods', 'western canadian', 'bake shop', 'deli fresh', 'value priced', 'western classics']);
+let BRAND_COUNT = {}, BY_SKU = {}, BY_PID = {};
+const brandOf = name => (name.includes(' - ') ? name.split(' - ')[0].trim() : '');
+// 'store', 'name', or null when the item has no brand (fresh produce, plain meat and fish).
+function brandKind(name, aisle) {
+  if (aisle === 'Produce') return null;
+  const b = brandOf(name).toLowerCase();
+  if (!b) return null;
+  if (STORE_BRANDS.has(b)) return 'store';
+  return (BRAND_COUNT[b] || 0) >= 4 ? 'name' : null;
+}
+function indexCatalog() {
+  BRAND_COUNT = {}; BY_SKU = {}; BY_PID = {};
+  for (const c of CATALOG.items) {
+    const b = brandOf(c[1]).toLowerCase(); if (b) BRAND_COUNT[b] = (BRAND_COUNT[b] || 0) + 1;
+    BY_SKU[c[0]] = c;
+    if (c[7]) (BY_PID[c[7]] = BY_PID[c[7]] || []).push(c);
+  }
+}
+const brandPickCache = {};
+function brandPick(pid, mode) {
+  const key = pid + '|' + mode;
+  if (key in brandPickCache) return brandPickCache[key];
+  if (!CATALOG) return null;
+  const core = PMAP[pid];
+  let best = null, bestPer = Infinity;
+  for (const c of BY_PID[pid] || []) {
+    if (brandKind(c[1], core.aisle) !== mode) continue;
+    const size = fitSize(c, core.unit, core.size);
+    if (!size || size < core.size * 0.4 || size > core.size * 3) continue;
+    const per = (c[6] ?? c[5]) / size;
+    if (per < bestPer) { bestPer = per; best = { name: c[1], size, price: c[5], sale: c[6], sku: c[0] }; }
+  }
+  return (brandPickCache[key] = best);
+}
 // Package size of a catalogue item in the ingredient's unit, or null if the units don't fit.
 function fitSize(c, unit, coreSize = 1) {
   // Counted items (bread slices, tortillas, buns…): a package counted another way is taken as one package of the same count.
@@ -1518,13 +1570,64 @@ function soonIds() {
   const s = new Set();
   for (const item of state.pantry) {
     const shelf = PMAP[item.pid].shelf;
-    if (shelf <= 30 && daysBetween(item.added, today()) >= shelf * 0.6) s.add(item.pid);
+    if (!expired(item) && shelf <= 30 && daysBetween(item.added, today()) >= shelf * 0.6) s.add(item.pid);
   }
   return s;
 }
 function addPantry(pid, qty, source) {
   if (!PMAP[pid] || !(qty > 0)) return;
   state.pantry.push({ pid, qty, added: today(), source });
+}
+// Fresh food well past its shelf life is assumed gone: it stays listed (tagged) but isn't planned with.
+const expired = item => { const sh = PMAP[item.pid].shelf; return sh <= 30 && daysBetween(item.added, today()) > sh * 1.5; };
+// Ingredients set aside for ordered meals that haven't been cooked yet.
+function reservedTotals() {
+  const t = {};
+  for (const m of (state.cooking && state.cooking.meals) || []) {
+    if (m.done || m.skipped || !RMAP[m.rid]) continue;
+    const r = RMAP[m.rid], f = factor(r.type);
+    for (const [pid, q] of r.ing) t[pid] = (t[pid] || 0) + q * f;
+  }
+  return t;
+}
+// What the next plan can use: the pantry, minus expired food and what this week's meals still need.
+function availableTotals() {
+  const t = {}, res = reservedTotals();
+  for (const item of state.pantry) if (!expired(item)) t[item.pid] = (t[item.pid] || 0) + item.qty;
+  for (const pid in t) { t[pid] = Math.max(0, t[pid] - (res[pid] || 0)); if (t[pid] < 1e-6) delete t[pid]; }
+  return t;
+}
+// Take an amount out of the pantry, oldest first. Staples that run out go on the grocery list.
+function deductPantry(pid, amount) {
+  const had = state.pantry.some(i => i.pid === pid);
+  for (const item of state.pantry.filter(i => i.pid === pid).sort((a, b) => a.added.localeCompare(b.added))) {
+    const take = Math.min(item.qty, amount); item.qty -= take; amount -= take;
+    if (amount <= 1e-9) break;
+  }
+  state.pantry = state.pantry.filter(i => i.qty > 1e-6);
+  if (had && !state.pantry.some(i => i.pid === pid) && PMAP[pid].shelf >= 60) addToGroceryList(groceryFromPid(pid, 'ran out'));
+}
+function cookMeal(m) {
+  if (m.done) return;
+  const r = RMAP[m.rid], f = factor(r.type);
+  for (const [pid, q] of r.ing) deductPantry(pid, q * f);
+  m.done = true; m.skipped = false;
+}
+
+// ---------- grocery list (items to add to the next order) ----------
+function groceryFromPid(pid, reason) {
+  const p = prod(pid);
+  return { sku: p.sku || pid, name: p.name, pid, size: p.size, price: p.price, sale: p.sale, qty: 1, reason };
+}
+function groceryFromCatalog(c, reason) {
+  const pid = c[7] && PMAP[c[7]] ? c[7] : null;
+  return { sku: c[0], name: c[1], pid, size: pid ? fitSize(c, PMAP[pid].unit, PMAP[pid].size) : null, price: c[5], sale: c[6], qty: 1, reason };
+}
+function addToGroceryList(g) {
+  if (!g) return;
+  const have = state.groceryList.find(x => x.sku === g.sku || (g.pid && x.pid === g.pid));
+  if (have) { if (g.reason === 'added') have.qty++; return; }
+  state.groceryList.push(g);
 }
 
 // ---------- planner ----------
@@ -1601,10 +1704,11 @@ function buildPlan(opts = {}) {
   const hh = state.household;
   // Regenerate: new random mix, and don't bring back the meals being replaced.
   const avoid = new Set(opts.regen ? state.plan.filter(m => !m.locked).map(m => m.rid) : []);
+  for (const m of (state.cooking && state.cooking.meals) || []) avoid.add(m.rid); // not the same meals as the last order
   if (opts.regen) state.regen = (state.regen || 0) + 1;
   // Locked meals stay; everything else is regenerated. Extra locked meals beyond the counts are kept too.
   const keep = state.plan.filter(m => m.locked && RMAP[m.rid] && allowed(RMAP[m.rid]));
-  const remaining = pantryTotals();
+  const remaining = availableTotals();
   const soon = soonIds();
   const usedPids = new Set();
   const ctx = { mains: new Map(), kinds: new Map() };
@@ -1653,7 +1757,7 @@ function computeList() {
     const r = RMAP[m.rid], f = factor(r.type);
     for (const [pid, q] of r.ing) needs[pid] = (needs[pid] || 0) + q * f;
   }
-  const pantry = pantryTotals();
+  const pantry = availableTotals();
   const rows = [];
   let cost = 0, regularNoPlan = 0, saleNoPantry = 0, pantryUsedValue = 0;
   for (const [pid, need] of Object.entries(needs)) {
@@ -1765,9 +1869,16 @@ function renderPlan(main) {
     h('h2', {}, 'This week’s meals'),
     h('p', { class: 'quiet' }, 'Built from your settings, pantry and this week’s sales. Lock (🔒) the meals you like, then Regenerate to replace the rest, or Swap one meal at a time.'),
     h('div', { class: 'row wrap' },
-      h('button', { class: 'btn', onclick: () => { buildPlan({ regen: true }); save(); render(); toast(state.plan.some(m => m.locked) ? 'New meals for everything not locked' : 'New plan built'); } }, state.plan.length ? '↻ Regenerate' : 'Build my plan'),
+      h('button', { class: 'btn', onclick: () => { buildPlan({ regen: true }); save(); render(); toast(state.plan.some(m => m.locked) ? 'New meals for everything not locked' : 'New plan built'); } }, state.plan.length ? '↻ Regenerate' : state.cooking && state.cooking.meals.length ? 'Plan next week' : 'Build my plan'),
       h('button', { class: 'btn secondary', onclick: () => openPicker() }, '+ Add a meal')));
-  if (!state.plan.length) { main.append(h('p', { class: 'muted' }, 'No meals yet.')); return; }
+  if (!state.plan.length) {
+    const c = state.cooking;
+    main.append(c && c.meals.length
+      ? h('div', { class: 'card' }, h('h3', {}, 'This week’s order is in'), h('p', { class: 'quiet' }, 'Your meals are in the Cook tab. Build next week’s plan whenever you’re ready: it plans around what will be left in your pantry.'),
+        h('button', { class: 'btn small secondary', onclick: () => { tab = 'cook'; render(); } }, 'Go to Cook'))
+      : h('p', { class: 'muted' }, 'No meals yet.'));
+    return;
+  }
   const list = computeList();
   const servings = state.plan.reduce((t, m) => t + servingsOf(m), 0);
   main.append(h('div', { class: 'savebar' }, 'This plan costs ', h('b', {}, money(list.cost)), ' (' + money(list.cost / servings) + ' per serving, ' + servings + ' servings) and saves ',
@@ -1803,7 +1914,8 @@ function renderPantry(main) {
   const soon = soonIds();
   main.append(
     h('h2', {}, 'What you have'),
-    h('p', { class: 'quiet' }, 'P2P plans around these first. Items from your last order are added automatically.'),
+    h('p', { class: 'quiet' }, 'Add what you have once. After that, everything you order through P2P is added for you, and each recipe takes out what it uses when you cook it.'),
+    groceryButton(),
     h('div', { class: 'card' },
       h('h3', {}, '📷 Scan your fridge and pantry'),
       h('p', { class: 'quiet' }, 'Take up to 4 photos. You confirm everything before it’s added.'),
@@ -1813,23 +1925,32 @@ function renderPantry(main) {
         h('button', { class: 'btn secondary', onclick: () => { SAMPLE_FRIDGE.forEach(([pid, q]) => addPantry(pid, q, 'sample')); save(); render(); toast('Sample fridge loaded'); } }, 'Load sample fridge'))),
     h('div', { class: 'card' }, h('h3', {}, 'Add by hand'), addForm()));
   if (!state.pantry.length && !state.other.length) { main.append(h('p', { class: 'muted' }, 'Nothing in your pantry yet.')); return; }
-  const totals = pantryTotals();
+  const totals = pantryTotals(), reserved = reservedTotals();
+  const old = {}; for (const i of state.pantry) if (expired(i)) old[i.pid] = true;
   const t = h('table', { class: 'list' });
+  const emptyBtn = onEmpty => h('button', { class: 'btn small secondary', title: 'Mark empty and add to your grocery list', onclick: onEmpty }, 'Empty');
   for (const [pid, qty] of Object.entries(totals).sort((a, b) => PMAP[a[0]].name.localeCompare(PMAP[b[0]].name))) {
-    const p = PMAP[pid];
+    const p = PMAP[pid], res = Math.min(qty, reserved[pid] || 0);
     t.append(h('tr', {},
-      h('td', {}, typeof GENERIC !== 'undefined' && GENERIC[pid] ? GENERIC[pid] : shortName(p.name), soon.has(pid) ? h('div', {}, h('span', { class: 'tag warn' }, 'Use soon')) : null),
+      h('td', {}, typeof GENERIC !== 'undefined' && GENERIC[pid] ? GENERIC[pid] : shortName(p.name),
+        h('div', {}, old[pid] ? h('span', { class: 'tag warn' }, 'Likely expired') : soon.has(pid) ? h('span', { class: 'tag warn' }, 'Use soon') : null,
+          res > 0 ? h('span', { class: 'tag lock' }, fmtQty(res, p.unit) + ' for this week’s meals') : null)),
       h('td', { class: 'num' }, fmtQty(qty, p.unit)),
-      h('td', { class: 'num' }, h('button', { class: 'btn small secondary', onclick: () => { state.pantry = state.pantry.filter(i => i.pid !== pid); save(); render(); } }, 'Used up'))));
+      h('td', { class: 'num' }, emptyBtn(() => { state.pantry = state.pantry.filter(i => i.pid !== pid); addToGroceryList(groceryFromPid(pid, 'empty')); save(); render(); toast('Added to your grocery list'); }))));
   }
   for (const o of state.other) {
     t.append(h('tr', {},
       h('td', {}, o.name, h('div', {}, h('span', { class: 'tag' }, 'Not in recipes yet'))),
-      h('td', { class: 'num' }, Math.round(o.left * 100) + '% left'),
-      h('td', { class: 'num' }, h('button', { class: 'btn small secondary', onclick: () => { state.other = state.other.filter(x => x !== o); save(); render(); } }, 'Used up'))));
+      h('td', { class: 'num' }, o.left > 1 ? (Math.round(o.left * 100) / 100) + ' packs' : Math.round(o.left * 100) + '% left'),
+      h('td', { class: 'num' }, emptyBtn(() => {
+        state.other = state.other.filter(x => x !== o);
+        const c = BY_SKU[o.sku]; addToGroceryList(c ? groceryFromCatalog(c, 'empty') : { sku: o.sku, name: o.name, pid: null, price: 0, sale: null, qty: 1, reason: 'empty' });
+        save(); render(); toast('Added to your grocery list');
+      }))));
   }
-  main.append(h('h2', {}, 'In your kitchen'), t,
-    h('p', {}, h('button', { class: 'btn small secondary', onclick: () => confirmSheet('Clear the whole pantry?', () => { state.pantry = []; save(); render(); }) }, 'Clear pantry')));
+  main.append(h('h2', {}, 'In your kitchen'),
+    h('p', { class: 'quiet' }, 'Tap Empty when something runs out: it goes on your grocery list for the next order.'), t,
+    h('p', {}, h('button', { class: 'btn small secondary', onclick: () => confirmSheet('Clear the whole pantry?', () => { state.pantry = []; state.other = []; save(); render(); }) }, 'Clear pantry')));
 }
 // In-page confirmation (browser confirm() is blocked in some hosts).
 function confirmSheet(msg, onYes) {
@@ -1926,13 +2047,20 @@ function renderList(main) {
       h('div', { class: 'card' }, h('div', { class: 'stat' }, String(buy.length + state.extras.length)), h('div', { class: 'label' }, 'Items'))),
     ...(ex > 0 ? [h('p', { class: 'quiet' }, 'Includes ' + money(ex) + ' of other items you added.')] : []),
     h('div', { class: 'savebar' }, 'Savings: ', money(L.salePart), ' from this week’s sales, ', money(L.pantryPart), ' from food you already have.'));
+  if (state.groceryList.length) {
+    main.append(h('div', { class: 'card row' },
+      h('div', { class: 'grow' }, h('b', {}, '🛒 ' + state.groceryList.length + ' item' + (state.groceryList.length > 1 ? 's' : '') + ' on your grocery list'),
+        h('div', { class: 'quiet' }, 'Empty pantry items and things you added.')),
+      h('button', { class: 'btn small', onclick: openRestock }, 'Review')));
+    if (state.restockAsked !== planSig()) setTimeout(openRestock, 0);
+  } else main.append(h('p', {}, groceryButton()));
   let aisle = '';
   const t = h('table', { class: 'list' });
   for (const r of buy) {
     if (r.p.aisle !== aisle) { aisle = r.p.aisle; t.append(h('tr', {}, h('td', { colspan: '3' }, h('div', { class: 'aisle' }, aisle)))); }
     t.append(h('tr', {},
       h('td', {}, r.p.name, r.onSale ? h('div', {}, h('span', { class: 'tag sale' }, 'Sale ' + money(r.p.sale) + ' (reg. ' + money(r.p.price) + ')')) : null,
-        r.p.chosen ? h('span', { class: 'tag lock' }, 'Your pick') : r.p.premium ? h('span', { class: 'tag' }, '⭐ Premium') : null,
+        r.p.chosen ? h('span', { class: 'tag lock' }, 'Your pick') : r.p.brandPick === 'name' ? h('span', { class: 'tag' }, 'Name brand') : r.p.brandPick === 'store' ? h('span', { class: 'tag' }, 'Store brand') : r.p.premium ? h('span', { class: 'tag' }, '⭐ Premium') : null,
         CATALOG ? h('button', { class: 'linkish', onclick: () => openBrands(r.p.id) }, 'Other brands') : null,
         r.fromPantry > 0 ? h('div', { class: 'quiet' }, 'Using ' + fmtQty(r.fromPantry, r.p.unit) + ' you have') : null),
       h('td', { class: 'num' }, '× ' + r.packs),
@@ -1951,26 +2079,31 @@ function renderList(main) {
       h('a', { class: 'btn small secondary', href: storeLink(r.p), target: '_blank', rel: 'noopener' }, 'Find')))),
     h('div', { class: 'row wrap' },
       h('button', { class: 'btn', onclick: async () => { try { await navigator.clipboard.writeText(text); toast('List copied'); } catch (e) { toast('Copy the list from the box below'); } } }, 'Copy list'),
-      h('button', { class: 'btn accent', onclick: () => { const why = orderProblem(); if (why) { toast(why); document.getElementById('orderCard')?.scrollIntoView({ behavior: 'smooth' }); return; } markOrdered(L); } }, 'I placed the order')),
+      h('button', { class: 'btn accent', onclick: () => { if (state.groceryList.length && state.restockAsked !== planSig()) { openRestock(); return; } const why = orderProblem(); if (why) { toast(why); document.getElementById('orderCard')?.scrollIntoView({ behavior: 'smooth' }); return; } markOrdered(L); } }, 'I placed the order')),
     h('textarea', { class: 'copy', readonly: true }, text));
 }
 function markOrdered(L) {
-  // Use up pantry items the plan relies on, then add leftovers from the packages bought.
-  const used = {};
-  for (const r of L.rows) used[r.p.id] = r.fromPantry;
-  for (const item of state.pantry) {
-    const take = Math.min(item.qty, used[item.pid] || 0);
-    item.qty -= take; used[item.pid] = (used[item.pid] || 0) - take;
+  // Meals from the last order that weren't marked are taken as cooked.
+  let assumed = 0;
+  for (const m of (state.cooking && state.cooking.meals) || []) if (!m.done && !m.skipped && RMAP[m.rid]) { cookMeal(m); assumed++; }
+  // Everything bought goes into the pantry. Each recipe takes its share out when it's cooked.
+  for (const r of L.rows) if (r.packs > 0) addPantry(r.p.id, r.packs * r.p.size, 'order');
+  for (const e of state.extras) {
+    const c = BY_SKU[e.sku];
+    const pid = e.pid || (c && c[7] && PMAP[c[7]] ? c[7] : null);
+    const size = e.size || (pid && c ? fitSize(c, PMAP[pid].unit, PMAP[pid].size) : null);
+    if (pid && size) addPantry(pid, e.qty * size, 'order');
+    else { const o = state.other.find(x => x.sku === e.sku); if (o) o.left += e.qty; else state.other.push({ sku: e.sku, name: e.name, left: e.qty, added: today() }); }
   }
-  state.pantry = state.pantry.filter(i => i.qty > 1e-6);
-  for (const r of L.rows) if (r.leftover > 1e-6 && r.p.shelf > 2) addPantry(r.p.id, r.leftover, 'last order');
   const ex = extrasTotal();
   state.extras = [];
   const fulfil = orderSummary();
   state.order.date = ''; state.order.window = ''; // keep pickup/delivery choice and address for next week
   state.history.push({ date: today(), fulfil, cost: L.cost + ex, saved: L.saved, salePart: L.salePart, pantryPart: L.pantryPart, meals: state.plan.length });
   state.cooking = { date: today(), meals: state.plan.map(m => ({ rid: m.rid, type: m.type, done: false })) };
-  save(); tab = 'cook'; render(); toast('Order recorded. Leftovers added to your pantry.');
+  state.plan = []; state.restockAsked = '';
+  save(); tab = 'cook'; render();
+  toast('Order recorded and added to your pantry' + (assumed ? '. Last week’s ' + assumed + ' unmarked meals counted as cooked.' : '.'));
 }
 
 // Every Save-On product linked to this ingredient, cheapest per unit first.
@@ -1996,7 +2129,7 @@ function openBrands(pid) {
 // ---------- other Save-On items added to the order ----------
 const extrasTotal = () => state.extras.reduce((t, e) => t + e.qty * (e.sale ?? e.price), 0);
 function extrasSection() {
-  const box = h('div', { class: 'card' });
+  const box = h('div', { class: 'card', id: 'extrasCard' });
   const results = h('div', { class: 'results' });
   const search = h('input', { type: 'search', class: 'search', placeholder: CATALOG ? 'Search ' + CATALOG.items.length.toLocaleString() + ' Save-On items: coffee, paper towels, snacks…' : 'Loading the Save-On catalogue…',
     oninput: () => {
@@ -2007,7 +2140,7 @@ function extrasSection() {
       hits.sort((a, b) => a[1].length - b[1].length);
       results.replaceChildren(...(hits.length ? hits.slice(0, 10).map(c => h('button', { class: 'result', onclick: () => {
         const have = state.extras.find(e => e.sku === c[0]);
-        if (have) have.qty++; else state.extras.push({ sku: c[0], name: c[1], price: c[5], sale: c[6], qty: 1 });
+        if (have) have.qty++; else { const g = groceryFromCatalog(c, 'added'); state.extras.push({ sku: c[0], name: c[1], price: c[5], sale: c[6], qty: 1, pid: g.pid, size: g.size }); }
         save(); render(); toast('Added ' + shortName(c[1]));
       } }, h('span', {}, c[1]), h('span', { class: 'quiet nowrap' }, money(c[6] ?? c[5]) + (c[6] != null ? ' sale' : '')))) : [h('p', { class: 'quiet' }, 'No match. Try a shorter word.')]));
     } });
@@ -2022,6 +2155,75 @@ function extrasSection() {
       h('span', { class: 'num nowrap' }, money(e.qty * (e.sale ?? e.price)))));
   }
   return box;
+}
+
+// ---------- grocery list sheet and the restock check before an order ----------
+const REASON = { empty: 'Marked empty', 'ran out': 'Ran out while cooking', added: 'On your list' };
+function groceryButton() {
+  const n = state.groceryList.length;
+  return h('button', { class: 'btn secondary', onclick: openGroceryList }, '🛒 Grocery list' + (n ? ' (' + n + ')' : ''));
+}
+function catalogSearch(onPick, placeholder) {
+  const results = h('div', { class: 'results' });
+  const search = h('input', { type: 'search', class: 'search', placeholder: CATALOG ? placeholder : 'Loading the Save-On catalogue…', oninput: () => {
+    const words = search.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    if (!words.length || !CATALOG) { results.replaceChildren(); return; }
+    const hits = [];
+    for (const c of CATALOG.items) { if (words.every(w => c[1].toLowerCase().includes(w))) { hits.push(c); if (hits.length >= 40) break; } }
+    hits.sort((a, b) => a[1].length - b[1].length);
+    results.replaceChildren(...(hits.length ? hits.slice(0, 10).map(c => h('button', { class: 'result', onclick: () => { search.value = ''; results.replaceChildren(); onPick(c); } },
+      h('span', {}, c[1]), h('span', { class: 'quiet nowrap' }, money(c[6] ?? c[5]) + (c[6] != null ? ' sale' : '')))) : [h('p', { class: 'quiet' }, 'No match. Try a shorter word.')]));
+  } });
+  return h('div', {}, search, results);
+}
+function openGroceryList() {
+  const draw = () => {
+    const rows = state.groceryList.map(g => h('div', { class: 'row extra' },
+      h('div', { class: 'grow' }, g.name, h('div', {}, h('span', { class: 'tag' + (g.reason === 'added' ? '' : ' warn') }, REASON[g.reason] || 'On your list'))),
+      g.qty > 1 ? h('span', { class: 'quiet' }, '× ' + g.qty) : null,
+      h('button', { class: 'btn small secondary', title: 'Remove', onclick: () => { state.groceryList = state.groceryList.filter(x => x !== g); save(); draw(); } }, '✕')));
+    openSheet(h('h2', {}, '🛒 Grocery list'),
+      h('p', { class: 'quiet' }, 'Anything you mark empty, staples that run out while cooking, and anything you add here. When you place your next order, P2P asks which of these to add.'),
+      catalogSearch(c => { addToGroceryList(groceryFromCatalog(c, 'added')); save(); draw(); toast('Added ' + shortName(c[1])); }, 'Add an item: coffee, paper towels, milk…'),
+      ...(rows.length ? rows : [h('p', { class: 'muted' }, 'Your grocery list is empty.')]),
+      h('div', { class: 'row', style: 'margin-top:12px' }, h('button', { class: 'btn', onclick: () => { closeSheet(); render(); } }, 'Done')));
+  };
+  draw();
+}
+const planSig = () => state.plan.map(m => m.rid).join(',');
+// Ask which grocery-list items to add to this order. Everything starts ticked.
+function openRestock() {
+  state.restockAsked = planSig(); save();
+  const picked = new Set(state.groceryList);
+  const L = computeList(), inMeals = new Set(L.rows.filter(r => r.packs > 0).map(r => r.p.id));
+  const boxes = [];
+  const list = h('div', {}, ...state.groceryList.map(g => {
+    const cb = h('input', { type: 'checkbox', checked: true, onchange: e => { e.target.checked ? picked.add(g) : picked.delete(g); count(); } });
+    boxes.push([cb, g]);
+    return h('label', { class: 'card row check' }, cb,
+      h('div', { class: 'grow' }, h('b', {}, g.name),
+        h('div', {}, h('span', { class: 'tag' + (g.reason === 'added' ? '' : ' warn') }, REASON[g.reason] || 'On your list'),
+          g.pid && inMeals.has(g.pid) ? h('span', { class: 'tag lock' }, 'Also in this week’s meals') : null)),
+      h('span', { class: 'num nowrap' }, (g.qty > 1 ? g.qty + ' × ' : '') + money(g.sale ?? g.price)));
+  }));
+  const addBtn = h('button', { class: 'btn accent' });
+  const count = () => { addBtn.textContent = picked.size ? 'Add ' + picked.size + ' to my order' : 'Add nothing'; };
+  const setAll = on => { for (const [cb, g] of boxes) { cb.checked = on; on ? picked.add(g) : picked.delete(g); } count(); };
+  addBtn.onclick = () => {
+    for (const g of picked) {
+      const have = state.extras.find(e => e.sku === g.sku);
+      if (have) have.qty += g.qty; else state.extras.push({ sku: g.sku, name: g.name, price: g.price, sale: g.sale, qty: g.qty, pid: g.pid, size: g.size });
+    }
+    state.groceryList = state.groceryList.filter(g => !picked.has(g));
+    save(); closeSheet(); render(); if (picked.size) toast('Added ' + picked.size + (picked.size > 1 ? ' items' : ' item') + ' to this order');
+    setTimeout(() => document.getElementById('extrasCard')?.scrollIntoView({ behavior: 'smooth' }), 50);
+  };
+  count();
+  openSheet(h('h2', {}, 'Add your grocery list to this order?'),
+    h('p', { class: 'quiet' }, 'Untick anything you don’t want this time. Unticked items stay on your list for next time.'),
+    h('div', { class: 'row' }, h('button', { class: 'btn small secondary', onclick: () => setAll(true) }, 'Select all'), h('button', { class: 'btn small secondary', onclick: () => setAll(false) }, 'Deselect all')),
+    list,
+    h('div', { class: 'row', style: 'margin-top:12px' }, addBtn, h('button', { class: 'btn secondary', onclick: () => { closeSheet(); render(); } }, 'Not now')));
 }
 
 // ---------- pickup or delivery ----------
@@ -2130,6 +2332,13 @@ function renderSetup(main) {
       h('input', { type: 'range', min: '0', max: '100', step: '10', value: String(hh.quality ?? 40), class: 'slider',
         oninput: e => { hh.quality = Number(e.target.value); document.getElementById('qualityNote').textContent = qualityNote(hh.quality); save(); } }),
       h('p', { class: 'quiet', id: 'qualityNote' }, qualityNote(hh.quality ?? 40)),
+      h('div', { style: 'margin-top:14px' }, h('b', {}, 'Brands')),
+      h('div', { class: 'row wrap seg' }, ...[['store', '🏷️ Store brand'], ['name', '⭐ Name brand']].map(([k, l]) =>
+        h('button', { class: 'chip' + ((hh.brands || 'store') === k ? ' on' : ''), 'aria-pressed': (hh.brands || 'store') === k ? 'true' : 'false', onclick: () => { hh.brands = k; save(); render(); toast(k === 'store' ? 'Using store brands' : 'Using name brands'); } }, l))),
+      h('p', { class: 'quiet' }, (hh.brands || 'store') === 'store'
+        ? 'Western Family, Only Goodness and other Save-On brands where they’re sold. Usually the lowest price.'
+        : 'Brands like Kraft, Dairyland, Catelli and Heinz where they’re sold. Usually costs more.') ,
+      h('p', { class: 'quiet' }, 'Fresh fruit and vegetables aren’t affected. You can still pick a specific product with “Other brands” on the List tab.'),
       h('p', { class: 'quiet' }, 'Your weekly cost comes from these two settings plus how many meals you plan and how many people eat each one.')),
     h('button', { class: 'btn', onclick: () => { state.setupDone = true; buildPlan(); save(); tab = 'plan'; render(); } }, state.setupDone ? 'Save and rebuild plan' : 'Save and build my first plan'),
     brandCard(),
@@ -2394,8 +2603,8 @@ function renderCook(main) {
     main.append(h('p', { class: 'muted' }, 'Once you place an order from the List tab, your meals show up here with step-by-step instructions.'));
     return;
   }
-  const left = c.meals.filter(m => !m.done).length;
-  main.append(h('p', { class: 'quiet' }, 'Ordered ' + c.date + ' · ' + left + ' of ' + c.meals.length + ' meals left to cook. Tip: cook the meals tagged “Use first” early in the week.'));
+  const left = c.meals.filter(m => !m.done && !m.skipped).length;
+  main.append(h('p', { class: 'quiet' }, 'Ordered ' + c.date + ' · ' + left + ' of ' + c.meals.length + ' meals left to cook. When you finish a recipe, P2P takes what it used out of your pantry. Cook the meals tagged “Use first” early in the week.'));
   for (const [type, label] of TYPES) {
     const meals = c.meals.filter(m => m.type === type && RMAP[m.rid]);
     if (!meals.length) continue;
@@ -2409,8 +2618,15 @@ function renderCook(main) {
           h('h3', { onclick: () => openSteps(m) }, r.name),
           h('div', {}, h('span', { class: 'tag' }, r.time + ' min'), h('span', { class: 'tag' }, r.steps.length + ' steps'),
             !m.done && shortestShelf(r) <= 4 ? h('span', { class: 'tag warn' }, 'Use first') : null,
-            m.done ? h('span', { class: 'tag sale' }, 'Cooked ✓') : null)),
-        h('button', { class: 'btn small' + (m.done ? ' secondary' : ''), onclick: () => openSteps(m) }, m.done ? 'View' : 'Start')));
+            m.done ? h('span', { class: 'tag sale' }, 'Cooked ✓') : null,
+            m.skipped ? h('span', { class: 'tag' }, 'Skipped: food stays in your pantry') : null)),
+        h('div', { class: 'col' },
+          h('button', { class: 'btn small' + (m.done ? ' secondary' : ''), onclick: () => openSteps(m) }, m.done ? 'View' : 'Start'),
+          m.done ? null : m.skipped
+            ? h('button', { class: 'linkish', onclick: () => { m.skipped = false; save(); render(); } }, 'Undo skip')
+            : h('div', { class: 'row' },
+              h('button', { class: 'linkish', title: 'Cooked it without the steps', onclick: () => { cookMeal(m); save(); render(); toast('Marked cooked. Pantry updated.'); } }, 'Cooked'),
+              h('button', { class: 'linkish', title: 'Not making it: its food stays free for next week', onclick: () => { m.skipped = true; save(); render(); toast('Skipped. Its ingredients can go into next week’s plan.'); } }, 'Skip')))));
     }
   }
 }
@@ -2426,7 +2642,7 @@ function openSteps(m, i = -1) {
     return;
   }
   if (i >= n) {
-    m.done = true; save(); render();
+    cookMeal(m); save(); render();
     const rating = state.ratings[r.id] || 0;
     const rate = v => { state.ratings[r.id] = v; save(); closeSheet(); render(); toast(v > 0 ? 'P2P will plan it again' : 'P2P will skip it'); };
     openSheet(recipeArt(r, 'hero'), h('h2', {}, 'Enjoy! 🎉'), h('p', {}, r.name + ' is done. How was it?'),
