@@ -458,6 +458,23 @@ header.top.branded .week { grid-area: week; justify-self: end; text-align: right
 @media (min-width: 900px) { .place-top .place-btn { width: auto; } }
 .place-card .place-btn { width: 100%; margin-top: 4px; }
 @media (min-width: 900px) { .place-card .place-btn { width: auto; } }
+/* timeslots, fees, substitutions, minimum, More Rewards */
+.slot-group { margin: 6px 0 4px; }
+.slot-label { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: #6B766F; margin: 6px 0 4px; }
+.slots { gap: 6px; }
+.chip.slot { padding: 7px 10px; font-size: 13px; }
+.fee-line { font-weight: 600; color: var(--ink, #17241C); }
+.sub-select { font: inherit; font-size: 12px; padding: 2px 4px; border: 1px solid var(--line, #D9E1DB); border-radius: 8px; background: #fff; color: #4E5A52; max-width: 150px; }
+.sub-wrap { margin-top: 4px; }
+.min-warn { background: #FFF8EC; border: 1px solid #F0CF96; color: #8A4B00; border-radius: 12px; padding: 9px 12px; font-weight: 600; font-size: 14px; margin: 8px 0; }
+.account-wrap { display: flex; flex-direction: column; gap: 10px; }
+.account-wrap .account-card { display: flex; align-items: center; gap: 12px; }
+.account-wrap.card, .account-card { box-shadow: none; }
+.account-wrap > .account-card { padding: 0; border: 0; background: none; margin: 0; }
+.rew-field { display: flex; flex-direction: column; gap: 4px; border-top: 1px solid rgba(23,36,28,.08); padding-top: 10px; }
+.rew-field > span:first-child { font-weight: 700; font-size: 14px; }
+.rew-input { font: inherit; font-size: 16px; padding: 10px 12px; border: 1px solid var(--line, #D9E1DB); border-radius: 12px; max-width: 280px; }
+.rew-field .quiet { font-size: 13px; }
 
 </style>
 </head>
@@ -1698,6 +1715,8 @@ const DEFAULT_STATE = {
 
 // ---------- storage ----------
 let state = load();
+// A More Rewards number given at sign-up moves into that account's saved data.
+if (session && session.rewards && !state.rewards) state.rewards = session.rewards;
 function load() {
   try {
     const raw = localStorage.getItem(STORE_KEY);
@@ -2284,6 +2303,7 @@ function renderAuth() {
   const field = (label, attrs) => { const i = h('input', Object.assign({ class: 'auth-input' }, attrs)); return [h('label', { class: 'auth-field' }, h('span', {}, label), i), i]; };
   const [nameF, nameI] = field('Your name', { type: 'text', autocomplete: 'name', placeholder: 'First and last name' });
   const [emailF, emailI] = field('Email', { type: 'email', autocomplete: 'email', inputmode: 'email', placeholder: 'you@example.com' });
+  const [rewF, rewI] = field('More Rewards card number (optional)', { type: 'text', inputmode: 'numeric', autocomplete: 'off', placeholder: 'On the back of your card or in the app' });
   // Password boxes with a Show / Hide button. Sign up also asks for the password twice.
   const EYE = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
   const EYE_OFF = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3l18 18"/><path d="M10.6 5.1A10.8 10.8 0 0 1 12 5c6.5 0 10 7 10 7a17.6 17.6 0 0 1-3.2 4.2M6.6 6.6C3.7 8.4 2 12 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.4-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>';
@@ -2314,12 +2334,14 @@ function renderAuth() {
       if (!name) { err.textContent = 'Enter your name.'; return; }
       if (pw.length < 8) { err.textContent = 'Use at least 8 characters for your password.'; return; }
       if (pw !== pw2I.value) { err.textContent = 'The two passwords don’t match.'; pw2I.value = ''; pw2I.focus(); return; }
+      const rewards = rewI.value.replace(/[\s-]/g, '');
+      if (rewards && !/^\d{8,20}$/.test(rewards)) { err.textContent = 'Your More Rewards number should be digits only.'; return; }
       if (accounts[email]) { err.textContent = 'There’s already an account for that email on this device. Log in instead.'; return; }
       const salt = Math.random().toString(36).slice(2) + Date.now().toString(36);
       accounts[email] = { name, salt, hash: await hashPassword(pw, salt), created: today() };
       writeJSON(ACCOUNTS_KEY, accounts);
       if (guestData && bring.checked) { try { localStorage.setItem(BASE_KEY + ':' + email, JSON.stringify(guestData)); } catch (x) { /* ignore */ } }
-      startSession({ email, name });
+      startSession(Object.assign({ email, name }, rewards ? { rewards } : {}));
     } else {
       const a = accounts[email];
       if (!a || a.hash !== await hashPassword(pw, a.salt)) { err.textContent = 'That email and password don’t match an account on this device.'; pwI.value = ''; return; }
@@ -2336,7 +2358,7 @@ function renderAuth() {
           h('button', { role: 'tab', 'aria-selected': isUp ? 'true' : 'false', class: isUp ? 'on' : '', onclick: () => { authMode = 'signup'; renderAuth(); } }, 'Create account'),
           h('button', { role: 'tab', 'aria-selected': !isUp ? 'true' : 'false', class: !isUp ? 'on' : '', onclick: () => { authMode = 'login'; renderAuth(); } }, 'Log in')),
         h('form', { onsubmit: submit, novalidate: true },
-          isUp ? nameF : null, emailF, pwF, isUp ? pw2F : null,
+          isUp ? nameF : null, emailF, pwF, isUp ? pw2F : null, isUp ? rewF : null,
           isUp && guestData ? h('label', { class: 'auth-bring' }, bring, h('span', {}, 'Bring over the plan and pantry already on this device')) : null,
           err,
           h('button', { class: 'btn auth-submit', type: 'submit' }, isUp ? 'Create account' : 'Log in'),
@@ -2349,11 +2371,14 @@ function renderAuth() {
 }
 function accountCard() {
   if (!session) return null;
-  return h('div', { class: 'card account-card' },
+  const rew = h('input', { type: 'text', inputmode: 'numeric', class: 'rew-input', value: state.rewards || '', placeholder: 'Card number', 'aria-label': 'More Rewards card number',
+    onchange: e => { const v = e.target.value.replace(/[\s-]/g, ''); if (v && !/^\d{8,20}$/.test(v)) { toast('Digits only, please'); e.target.value = state.rewards || ''; return; } state.rewards = v; if (session.rewards) { delete session.rewards; writeJSON(SESSION_KEY, session); } save(); toast(v ? 'More Rewards card saved' : 'More Rewards card removed'); } });
+  return h('div', { class: 'card account-wrap' }, h('div', { class: 'account-card' },
     h('div', { class: 'grow' }, ...(session.guest
       ? [h('b', {}, 'Testing without an account'), h('div', { class: 'quiet' }, 'Your plan and pantry are saved in this browser.')]
       : [h('b', {}, 'Signed in as ' + session.name), h('div', { class: 'quiet' }, session.email)])),
-    h('button', { class: 'btn small secondary', onclick: signOut }, session.guest ? 'Sign up or log in' : 'Sign out'));
+    h('button', { class: 'btn small secondary', onclick: signOut }, session.guest ? 'Sign up or log in' : 'Sign out')),
+    h('label', { class: 'rew-field' }, h('span', {}, 'More Rewards card'), rew, h('span', { class: 'quiet' }, 'Optional. Claude makes sure it’s linked when it places your order, so you earn points.')));
 }
 
 function renderPlan(main) {
@@ -2627,6 +2652,7 @@ function renderList(main) {
       h('div', { class: 'card' }, h('div', { class: 'stat' }, String(buy.length + orderExtras().length)), h('div', { class: 'label' }, 'Items'))),
     ...(ex > 0 ? [h('p', { class: 'quiet' }, 'Includes ' + money(ex) + ' of grocery-list and other items.')] : []),
     h('div', { class: 'row place-top' }, h('button', { class: 'btn accent place-btn', onclick: () => tryPlaceOrder(L) }, '🛒 Place order · ' + money(L.cost + ex))),
+    ...(L.cost + ex < MIN_ORDER ? [h('p', { class: 'min-warn' }, '⚠️ Save-On’s minimum online order is ' + money(MIN_ORDER) + '. Add ' + money(MIN_ORDER - L.cost - ex) + ' more.')] : []),
     ...(SHORT.length ? [shortCard(SHORT)] : []),
     h('div', { class: 'savebar' }, 'Savings: ', money(L.salePart), ' from this week’s sales, ', money(L.pantryPart), ' from fresh food you already have' + (L.carriedValue > 0.5 ? ' (including meals you skipped last week)' : '') + '.' + (L.shelfPart > 0.5 ? ' Shelf-stable pantry food (' + money(L.shelfPart) + ') is used too but not counted, since it keeps.' : '')));
   if (unmarked().length) {
@@ -2667,6 +2693,7 @@ function renderList(main) {
       r.have ? h('span', { class: 'have-txt' }, 'Moved to your pantry · ', h('button', { class: 'linkish', onclick: () => setAdj(r.p.id, backAdj()) }, 'Add back to order'))
         : r.off ? h('span', {}, 'Not in this order · meals need ' + r.planPacks + ' · ', h('button', { class: 'linkish', onclick: () => setAdj(r.p.id, backAdj()) }, 'Add back')) : null,
     ].filter(Boolean);
+    if (!r.off) meta.push(subSelect('p:' + r.p.id, nameOfPid(r.p.id)));
     if (SHORT_SET.has(r.p.id)) meta.unshift(h('span', { class: 'short-txt' }, '⚠️ Short ' + fmtQty(SHORT_SET.get(r.p.id), r.p.unit) + ' for your meals'));
     const metaEl = h('div', { class: 'order-meta' }); meta.forEach((m, i) => { if (i) metaEl.append(' · '); metaEl.append(m); });
     t.append(h('div', { class: 'order-row compact' + (r.off ? ' off' : '') + (SHORT_SET.has(r.p.id) ? ' short' : '') + (r.have ? ' had' : ''), id: 'row-' + r.p.id },
@@ -2684,6 +2711,8 @@ function renderList(main) {
     h('div', { class: 'card place-card' },
       h('h3', {}, 'Ready to order?'),
       h('p', { class: 'quiet' }, 'Place order sends this list to Claude, which fills your Save-On-Foods cart and stops for you to check the total and pay.'),
+      h('p', { class: 'quiet' }, 'Groceries ' + money(L.cost + extrasTotal()) + ' · ' + fulfilFee().label + '. Save-On charges the prices on the ' + (state.order.method === 'delivery' ? 'delivery' : 'pickup') + ' day, and weighed items by actual weight.'),
+      L.cost + extrasTotal() < MIN_ORDER ? h('p', { class: 'min-warn' }, '⚠️ Save-On’s minimum online order is ' + money(MIN_ORDER) + '. Add ' + money(MIN_ORDER - L.cost - extrasTotal()) + ' more to place it.') : null,
       h('button', { class: 'btn accent place-btn', onclick: () => tryPlaceOrder(L) }, '🛒 Place order · ' + money(L.cost + extrasTotal()))));
 }
 // Ingredients where the pantry + this order (meal items, grocery list, other items) come up short of
@@ -2745,23 +2774,27 @@ function buildOrder(L) {
       lineTotal: Math.round(each * qty * 100) / 100, source, searchUrl: searchUrl(name) }, extra || {});
   };
   const items = [];
-  for (const r of L.rows) if (r.packs > 0) items.push(line(r.p.name, r.p.sku, r.packs, r.p.price, r.p.sale, 'meals', { aisle: r.p.aisle, neededFor: state.plan.map(m => RMAP[m.rid]).filter(rc => rc && rc.ing.some(([pid]) => pid === r.p.id)).map(rc => rc.name), substitute: 'Same size, any brand, if this one is out' }));
-  for (const e of orderExtras()) items.push(line(e.name, e.sku, e.qty, e.price, e.sale, e.reason ? 'grocery list' : 'added item', { substitute: 'Ask first' }));
+  for (const r of L.rows) if (r.packs > 0) items.push(line(r.p.name, r.p.sku, r.packs, r.p.price, r.p.sale, 'meals', { aisle: r.p.aisle, neededFor: state.plan.map(m => RMAP[m.rid]).filter(rc => rc && rc.ing.some(([pid]) => pid === r.p.id)).map(rc => rc.name), allowSubstitutes: subOf('p:' + r.p.id) === 'allow' }));
+  for (const e of orderExtras()) items.push(line(e.name, e.sku, e.qty, e.price, e.sale, e.reason ? 'grocery list' : 'added item', { allowSubstitutes: subOf('s:' + e.sku) === 'allow' }));
   const total = items.reduce((t, x) => t + x.lineTotal, 0);
-  const fulfilment = { method: o.method, date: o.date, window: w ? w[1] + ' (' + w[2] + ')' : '', store: STORE_ADDR, summary: orderSummary() };
+  const fee = fulfilFee();
+  const fulfilment = { method: o.method, date: o.date, timeslot: w ? w[1] : '', store: STORE_ADDR, summary: orderSummary(), fee: fee.amount, feeNote: fee.label };
   if (o.method === 'delivery') fulfilment.address = Object.assign({}, o.address);
   const rec = {
     id, status: 'new', createdAt: new Date().toISOString(),
-    customer: session && !session.guest ? { name: session.name, email: session.email } : { name: 'Test user (skipped login)' },
+    customer: Object.assign(session && !session.guest ? { name: session.name, email: session.email } : { name: 'Test user (skipped login)' }, state.rewards ? { moreRewards: state.rewards } : {}),
     store: { name: 'Save-On-Foods Brighton', address: STORE_ADDR, website: 'https://www.saveonfoods.com', storeId: '5545' },
     fulfilment, items,
-    totals: { itemCount: items.length, units: items.reduce((t, x) => t + x.qty, 0), estimatedTotal: Math.round(total * 100) / 100, saved: Math.round(L.saved * 100) / 100 },
+    totals: { itemCount: items.length, units: items.reduce((t, x) => t + x.qty, 0), groceries: Math.round(total * 100) / 100, fee: fee.amount, estimatedTotal: Math.round((total + (fee.amount || 0) * 1.05) * 100) / 100, saved: Math.round(L.saved * 100) / 100,
+      note: 'Estimate. Save-On charges prices in effect on the pickup or delivery day, and weighed items by actual weight.' },
     meals: state.plan.map(m => RMAP[m.rid] ? RMAP[m.rid].name : m.rid),
     instructions: [
       'Open saveonfoods.com and make sure the store is Save-On-Foods Brighton (store 5545).',
+      'Make sure the user is signed in to their Save-On-Foods account' + (state.rewards ? ' and More Rewards card ' + state.rewards + ' is linked.' : '.'),
       'For each item, search the name (or open searchUrl), match the SKU when shown, and add qty to the cart.',
-      'If an item is out of stock: meal items may be swapped for the same size in another brand; ask before swapping anything else.',
-      'Choose ' + fulfilment.summary + '.',
+      'Set each item’s substitution: allowSubstitutes true = Allow Substitutions with Shopper’s Choice; false = do not allow.',
+      'Book ' + fulfilment.summary + '. If that timeslot is full, ask the user before picking another.',
+      'The order must be at least $' + MIN_ORDER + ' before fees and taxes.',
       'Stop at checkout and show the user the cart and total. Only the user confirms and pays.',
     ],
   };
@@ -2773,10 +2806,10 @@ function orderText(rec) {
   return ['Plan 2 Plate order ' + rec.id + ' for ' + rec.customer.name,
     'Store: ' + rec.store.address + ' (saveonfoods.com store ' + rec.store.storeId + ')',
     'When: ' + f.summary,
-    'Estimated total: ' + money(rec.totals.estimatedTotal) + ' for ' + rec.totals.itemCount + ' items',
+    'Groceries: ' + money(rec.totals.groceries) + ' for ' + rec.totals.itemCount + ' items · ' + f.feeNote + (rec.customer.moreRewards ? ' · More Rewards ' + rec.customer.moreRewards : ''),
     '',
     'Items (qty × name · SKU · price):',
-    ...rec.items.map((x, i) => (i + 1) + '. ' + x.qty + ' × ' + x.name + (x.sku ? ' · SKU ' + x.sku : '') + ' · ' + money(x.lineTotal) + (x.onSale ? ' (sale)' : '') + ' · ' + x.source),
+    ...rec.items.map((x, i) => (i + 1) + '. ' + x.qty + ' × ' + x.name + (x.sku ? ' · SKU ' + x.sku : '') + ' · ' + money(x.lineTotal) + (x.onSale ? ' (sale)' : '') + ' · ' + (x.allowSubstitutes ? 'substitutes OK' : 'no substitutes') + ' · ' + x.source),
     '',
     'Instructions:', ...rec.instructions.map(t => '- ' + t)].join('\n');
 }
@@ -2811,6 +2844,8 @@ function tryPlaceOrder(L) {
   if (unmarked().length) { openWrap(); return; }
   const why = orderProblem();
   if (why) { toast(why); document.getElementById('orderCard')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
+  const sub = L.cost + extrasTotal();
+  if (sub < MIN_ORDER) { toast('Save-On’s minimum online order is ' + money(MIN_ORDER) + '. Add ' + money(MIN_ORDER - sub) + ' more.'); return; }
   const S = shortfalls(L);
   if (S.length) { openShortWarning(S, L); return; }
   placeOrder(L);
@@ -2984,7 +3019,7 @@ function extrasSection() {
       h('div', { class: 'grow' }, h('div', { class: 'order-name' }, splitName(e.name)[1]),
         h('div', { class: 'order-meta' }, splitName(e.name)[0] ? h('span', { class: 'brand-txt' }, splitName(e.name)[0] + (e.off || e.sale != null ? ' · ' : '')) : '', e.off ? h('span', {}, 'Not in this order · ', h('button', { class: 'linkish', onclick: () => setOff(false) }, 'Add back'), ' · ',
             h('button', { class: 'linkish', onclick: () => { state.extras = state.extras.filter(x => x !== e); save(); render(); } }, 'Clear'))
-          : e.sale != null ? h('span', { class: 'sale-txt' }, 'On sale, reg. ' + money(e.price)) : '')),
+          : e.sale != null ? h('span', { class: 'sale-txt' }, 'On sale, reg. ' + money(e.price)) : '', e.off ? '' : [' · ', subSelect('s:' + e.sku, e.name)])),
       h('div', { class: 'order-side' },
         qtyControl(e.off ? 0 : e.qty, v => { if (v === 0) { if (!e.off) setOff(true); return; } e.qty = v; e.off = false; save(); render(); }, 0),
         h('div', { class: 'row order-sub' }, e.off ? SPACER() : delBtn(() => setOff(true), e.name),
@@ -3122,7 +3157,8 @@ function openGroceryList(mode = 'pantry') {
         h('div', { class: 'grow' }, h('b', {}, g.name),
           h('div', {}, h('span', { class: 'tag' + (g.reason === 'added' ? '' : ' warn') }, REASON[g.reason] || 'On your list'),
             g.pid && inMeals.has(g.pid) ? h('span', { class: 'tag lock' }, 'Also in this week’s meals') : null,
-          g.have ? h('span', { class: 'tag have-tag' }, 'Moved to your pantry') : null)),
+          g.have ? h('span', { class: 'tag have-tag' }, 'Moved to your pantry') : null),
+          g.skip ? null : h('div', { class: 'sub-wrap', onclick: e => e.stopPropagation() }, subSelect('s:' + g.sku, g.name))),
         h('div', { class: 'order-side' }, qtyControl(g.skip ? 0 : g.qty, v => { if (v === 0) g.skip = true; else { g.qty = v; setGrocerySkip(g, false); } save(); draw(); }, 0),
           h('div', { class: 'row order-sub' }, haveBtn(() => haveGroceryItem(g, draw), g.name, !!g.have), g.skip ? SPACER() : delBtn(e => { e.preventDefault(); g.skip = true; save(); draw(); }, g.name),
             h('span', { class: 'num nowrap order-price' }, g.skip ? '—' : money(g.qty * (g.sale ?? g.price))))));
@@ -3155,7 +3191,18 @@ function openRestock() { openGroceryList('order'); }
 
 // ---------- pickup or delivery ----------
 const STORE_ADDR = 'Save-On-Foods Brighton, 151 Gibson Bend, Saskatoon';
-const WINDOWS = [['morning', 'Morning', '8 am – 12 pm'], ['afternoon', 'Afternoon', '12 – 5 pm']];
+// One-hour timeslots, 8 am to 8 pm. Save-On shows which are open at checkout; Claude takes this one or the nearest.
+const hr = h24 => (h24 % 12 || 12) + (h24 < 12 ? ' am' : ' pm');
+const WINDOWS = Array.from({ length: 12 }, (_, i) => { const a = 8 + i; return ['h' + a, hr(a) + ' – ' + hr(a + 1), a < 12 ? 'Morning' : a < 17 ? 'Afternoon' : 'Evening']; });
+const MIN_ORDER = 40; // Save-On-Foods online minimum, before fees and taxes
+const isWeekend = iso => { const d = new Date(iso + 'T12:00:00').getDay(); return d === 0 || d === 6; };
+// Pickup: $1.95 weekdays, $2.95 weekends, plus GST. Delivery fees vary by timeslot (shown at Save-On checkout).
+function fulfilFee() {
+  const o = state.order;
+  if (o.method === 'delivery') return { amount: null, label: 'Delivery fee depends on the timeslot (shown at Save-On checkout)' };
+  const amt = o.date && isWeekend(o.date) ? 2.95 : 1.95;
+  return { amount: amt, label: 'Pickup fee ' + money(amt) + ' + GST' + (o.date ? '' : ' ($2.95 on weekends)') };
+}
 // Today in the shopper's own time zone (not UTC), as YYYY-MM-DD.
 const localISO = d => { const z = new Date(d.getTime() - d.getTimezoneOffset() * 60000); return z.toISOString().slice(0, 10); };
 function nextDays(n) { const out = []; const d = new Date(); for (let i = 1; i <= n; i++) { const x = new Date(d); x.setDate(d.getDate() + i); out.push(x); } return out; }
@@ -3164,7 +3211,7 @@ const POSTAL = /^[ABCEGHJ-NPRSTVXY]\d[ABCEGHJ-NPRSTV-Z] ?\d[ABCEGHJ-NPRSTV-Z]\d$
 function orderProblem() {
   const o = state.order;
   if (!o.date) return 'Choose a ' + (o.method === 'delivery' ? 'delivery' : 'pickup') + ' date';
-  if (!o.window) return 'Choose morning or afternoon';
+  if (!o.window || !WINDOWS.some(w => w[0] === o.window)) return 'Choose a timeslot';
   if (o.method === 'delivery') {
     if (!o.address.street.trim()) return 'Enter your delivery address';
     if (!POSTAL.test(o.address.postal.trim())) return 'Enter a valid postal code (e.g. S7V 1A1)';
@@ -3173,12 +3220,20 @@ function orderProblem() {
 }
 function orderSummary() {
   const o = state.order, w = WINDOWS.find(x => x[0] === o.window);
-  const when = (o.date ? fmtDay(o.date) : 'date not set') + (w ? ', ' + w[1].toLowerCase() + ' (' + w[2] + ')' : '');
+  const when = (o.date ? fmtDay(o.date) : 'date not set') + (w ? ', ' + w[1] : '');
   if (o.method === 'delivery') {
     const a = o.address;
-    return 'Free delivery ' + when + ' to ' + [a.unit && 'Unit ' + a.unit, a.street, a.city, a.postal.toUpperCase()].filter(Boolean).join(', ') + (a.notes ? ' — ' + a.notes : '');
+    return 'Delivery ' + when + ' to ' + [a.unit && 'Unit ' + a.unit, a.street, a.city, a.postal.toUpperCase()].filter(Boolean).join(', ') + (a.notes ? ' — ' + a.notes : '');
   }
   return 'Pickup ' + when + ' at ' + STORE_ADDR;
+}
+function subs() { if (!state.subs) state.subs = { def: 'allow', items: {} }; return state.subs; }
+const subOf = key => subs().items[key] || subs().def;
+function subSelect(key, label) {
+  const sel = h('select', { class: 'sub-select', 'aria-label': 'Substitutions for ' + label, onchange: e => { const v = e.target.value; if (v === subs().def) delete subs().items[key]; else subs().items[key] = v; save(); } },
+    h('option', { value: 'allow' }, 'Substitutes OK'), h('option', { value: 'none' }, 'No substitutes'));
+  sel.value = subOf(key);
+  return sel;
 }
 function orderSection() {
   const o = state.order, a = o.address;
@@ -3187,7 +3242,7 @@ function orderSection() {
   const summary = h('p', { class: 'savebar' }, orderSummary());
   const card = h('div', { class: 'card', id: 'orderCard' },
     h('h3', {}, 'Pickup or delivery'),
-    h('div', { class: 'row wrap' }, ...[['pickup', '🏬 Pickup'], ['delivery', '🚚 Free delivery']].map(([m, l]) =>
+    h('div', { class: 'row wrap' }, ...[['pickup', '🏬 Pickup'], ['delivery', '🚚 Delivery']].map(([m, l]) =>
       h('button', { class: 'chip' + (o.method === m ? ' on' : ''), 'aria-pressed': o.method === m ? 'true' : 'false', onclick: () => { o.method = m; save(); render(); } }, l))),
     o.method === 'pickup'
       ? h('p', { class: 'quiet' }, 'Pick up at ' + STORE_ADDR + '.')
@@ -3198,14 +3253,21 @@ function orderSection() {
           h('label', { class: 'field grow' }, 'Postal code', h('input', { type: 'text', autocomplete: 'postal-code', value: a.postal, placeholder: 'S7V 1A1', maxlength: '7', onchange: e => { const v = e.target.value.toUpperCase().replace(/\s+/g, ''); a.postal = v.length === 6 ? v.slice(0, 3) + ' ' + v.slice(3) : v; e.target.value = a.postal; save(); summary.textContent = orderSummary(); } }))),
         h('label', { class: 'field' }, 'City', h('input', { type: 'text', autocomplete: 'address-level2', value: a.city, onchange: setv(a, 'city') })),
         h('label', { class: 'field' }, 'Delivery notes (optional)', h('input', { type: 'text', value: a.notes, placeholder: 'Side door, buzz 12, leave on porch…', onchange: setv(a, 'notes') })),
-        h('p', { class: 'quiet' }, 'Your address stays on this device. Prototype only: the grocer’s real delivery area, minimums and fees would apply.')),
+        h('p', { class: 'quiet' }, 'Save-On checks that your postal code is in its delivery area. Someone needs to be home, unless your notes say who can accept the order.')),
     h('h3', {}, (o.method === 'delivery' ? 'Delivery' : 'Pickup') + ' date'),
     h('div', { class: 'days' }, ...nextDays(7).map(d => { const iso = localISO(d);
       return h('button', { class: 'chip day' + (o.date === iso ? ' on' : ''), 'aria-pressed': o.date === iso ? 'true' : 'false', onclick: () => { o.date = iso; save(); render(); } },
         h('b', {}, d.toLocaleDateString('en-CA', { weekday: 'short' })), d.toLocaleDateString('en-CA', { month: 'short', day: 'numeric' })); })),
-    h('h3', {}, 'Time window'),
-    h('div', { class: 'row wrap' }, ...WINDOWS.map(([k, l, t]) =>
-      h('button', { class: 'chip' + (o.window === k ? ' on' : ''), 'aria-pressed': o.window === k ? 'true' : 'false', onclick: () => { o.window = k; save(); render(); } }, l + ' · ' + t))),
+    h('h3', {}, 'Timeslot'),
+    ...['Morning', 'Afternoon', 'Evening'].map(part => h('div', { class: 'slot-group' }, h('div', { class: 'slot-label' }, part),
+      h('div', { class: 'row wrap slots' }, ...WINDOWS.filter(w => w[2] === part).map(([k, l]) =>
+        h('button', { class: 'chip slot' + (o.window === k ? ' on' : ''), 'aria-pressed': o.window === k ? 'true' : 'false', onclick: () => { o.window = k; save(); render(); } }, l))))),
+    h('p', { class: 'quiet' }, 'Save-On shows which slots are open at checkout. Claude books this one, or checks with you if it’s full.'),
+    h('p', { class: 'quiet fee-line' }, fulfilFee().label + '.'),
+    h('h3', {}, 'Substitutions'),
+    h('p', { class: 'quiet' }, 'If an item is out of stock, should the shopper pick a similar one? You can change this for any item in the list above.'),
+    h('div', { class: 'row wrap' }, ...[['allow', 'Allow (shopper’s choice)'], ['none', 'Don’t substitute']].map(([k, l]) =>
+      h('button', { class: 'chip' + (subs().def === k ? ' on' : ''), 'aria-pressed': subs().def === k ? 'true' : 'false', onclick: () => { subs().def = k; save(); render(); } }, l))),
     summary);
   return card;
 }
