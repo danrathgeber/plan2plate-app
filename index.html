@@ -1906,7 +1906,10 @@ const SAMPLE_FRIDGE = [
 ];
 
 // ---------- rendering ----------
-let tab = state.setupDone ? 'plan' : 'setup';
+// The open tab is kept in the address (#pantry, #list…) so a refresh stays on it.
+const TABS = ['plan', 'pantry', 'list', 'cook', 'savings', 'setup'];
+const hashTab = (location.hash || '').slice(1);
+let tab = TABS.includes(hashTab) && (state.setupDone || hashTab === 'setup') ? hashTab : state.setupDone ? 'plan' : 'setup';
 const root = () => document.getElementById('app');
 // ---------- logo and icons (inline SVG, original artwork) ----------
 function svg(markup, cls) { const el = document.createElement('span'); el.className = cls || 'ico'; el.innerHTML = markup; return el; }
@@ -1945,6 +1948,7 @@ function render() {
   const r = root();
   const keepY = tab === lastTab ? window.scrollY : 0; // same tab: stay where you are; new tab: start at the top
   lastTab = tab;
+  if (location.hash !== '#' + tab) { try { history.replaceState(history.state, '', '#' + tab); } catch (e) { /* ignore */ } }
   r.replaceChildren(
     h('div', { class: 'banner' }, 'Prototype · Save-On-Foods Brighton prices from ' + PRICE_DATE + ' · not affiliated with Save-On-Foods'),
     brandHeader(),
