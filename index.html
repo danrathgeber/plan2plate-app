@@ -370,6 +370,17 @@ input[type=checkbox] { accent-color: var(--brand-dark); }
 .win-chip.shelf { background: #EEF1EF; color: #6B766F; border-color: #DDE3DF; }
 .win-chip.shelf b { color: #5E6A62; }
 .win-note { font-size: 13px; color: #4E5A52; margin-top: 10px; }
+/* "I already have this" button: moves an item from the order into the pantry */
+.have-btn { width: 36px; height: 36px; border-radius: 50%; border: 1px solid #BFE8CC; background: #EAF8EF; color: var(--brand-dark, #178A42); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex: none; padding: 0; }
+.have-btn:hover { background: #D7F2E0; }
+.have-btn .ico { display: inline-flex; line-height: 0; }
+.order-sub .have-btn { width: 28px; height: 28px; }
+.order-sub .have-btn svg { width: 15px; height: 15px; }
+.order-sub { gap: 6px; }
+.toast.with-undo { display: flex; align-items: center; gap: 14px; pointer-events: auto; }
+.toast-undo { background: none; border: 0; color: #7FE0A2; font-weight: 800; font-size: 14px; cursor: pointer; padding: 4px 2px; }
+.have-btn.inline { display: inline-flex; width: 24px; height: 24px; vertical-align: -7px; cursor: default; }
+.have-btn.inline svg { width: 14px; height: 14px; }
 
 </style>
 </head>
@@ -1724,11 +1735,12 @@ function h(tag, attrs, ...kids) {
   }
   return el;
 }
-function toast(msg) {
+function toast(msg, undo) {
   document.querySelectorAll('.toast').forEach(el => el.remove());
-  const t = h('div', { class: 'toast' }, msg);
+  const t = h('div', { class: 'toast' + (undo ? ' with-undo' : '') }, msg,
+    undo ? h('button', { class: 'toast-undo', onclick: () => { t.remove(); undo(); } }, 'Undo') : null);
   document.body.append(t);
-  setTimeout(() => t.remove(), 2400);
+  setTimeout(() => t.remove(), undo ? 5000 : 2400);
 }
 function hash(s) { let x = 0; for (const c of s) x = (x * 31 + c.charCodeAt(0)) | 0; return (Math.abs(x) % 1000) / 1000; }
 function seedKey() { return weekSeed() + '#' + (state.regen || 0); }
@@ -2454,7 +2466,8 @@ function renderList(main) {
         h('div', { class: 'quiet' }, inc.length + ' item' + (inc.length === 1 ? '' : 's') + ' · ' + money(listTotal()) + '. Things you marked empty, staples that ran out and anything you added are included automatically. Tap Review to untick what you don’t need this time.')),
       h('button', { class: 'btn small', onclick: openRestock }, 'Review')));
   } else main.append(h('p', {}, groceryButton()));
-  main.append(extrasSection(), pantryWinCard(L), h('h2', {}, 'For your meals'));
+  main.append(extrasSection(), pantryWinCard(L), h('h2', {}, 'For your meals'),
+    h('p', { class: 'quiet have-hint' }, 'Already have something? Tap ', h('span', { class: 'have-btn inline' }, svg(HAVE_ICON, 'ico')), ' to take it off this order and add it to your pantry.'));
   let aisle = '';
   const t = h('div', { class: 'order-list' });
   const setAdj = (pid, v) => { const it = listAdj(); if (v == null) delete it[pid]; else it[pid] = v; save(); render(); };
@@ -2483,7 +2496,7 @@ function renderList(main) {
       h('div', { class: 'order-side' },
         qtyControl(r.off ? 0 : r.packs, v => setAdj(r.p.id, v === 0 ? (r.off ? offAdjKeep() : offAdj()) : v === r.planPacks ? null : { packs: v }), 0),
         h('div', { class: 'row order-sub' }, h('span', { class: 'num nowrap order-price' }, r.off ? '—' : money(r.packs * eff(r.p))),
-          r.off ? null : delBtn(() => setAdj(r.p.id, offAdj()), r.p.name)))));
+          r.off ? null : haveBtn(() => haveMealItem(r), nameOfPid(r.p.id)), r.off ? null : delBtn(() => setAdj(r.p.id, offAdj()), r.p.name)))));
   }
   main.append(t);
   main.append(orderSection());
@@ -2548,6 +2561,25 @@ function openBrands(pid) {
 
 // Delete: takes the item out of this order but leaves it listed (crossed out) so it can be added back.
 const TRASH = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>';
+// "I already have this": takes the item out of the order and puts it in the pantry.
+const HAVE_ICON = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="3" width="12" height="18" rx="3"/><path d="M6 10h12M9 6.5v1.5M9 13v3"/></svg>';
+const haveBtn = (onHave, label) => h('button', { class: 'have-btn', 'aria-label': 'I already have ' + (label || 'this') + ': move it to my pantry', title: 'I already have this: move to pantry', onclick: e => { e.preventDefault(); e.stopPropagation(); onHave(); } }, svg(HAVE_ICON, 'ico'));
+function haveMealItem(r) {
+  const amt = r.toBuy > 1e-6 ? r.toBuy : r.packs * r.p.size;
+  const before = { adj: listAdj()[r.p.id], n: state.pantry.length };
+  addPantry(r.p.id, amt, 'have');
+  delete listAdj()[r.p.id];
+  save(); render();
+  toast('Moved ' + nameOfPid(r.p.id) + ' to your pantry', () => { state.pantry.splice(before.n, 1); if (before.adj) listAdj()[r.p.id] = before.adj; save(); render(); });
+}
+function haveGroceryItem(g, redraw) {
+  const i = state.groceryList.indexOf(g), n = state.pantry.length, o = state.other.length;
+  if (g.pid && PMAP[g.pid] && g.size) addPantry(g.pid, g.qty * g.size, 'have');
+  else state.other.push({ sku: g.sku, name: g.name, left: g.qty, added: today() });
+  state.groceryList = state.groceryList.filter(x => x !== g);
+  save(); redraw();
+  toast('Moved ' + shortName(g.name) + ' to your pantry', () => { state.pantry.length = n; state.other.length = o; state.groceryList.splice(i, 0, g); save(); redraw(); });
+}
 const delBtn = (onDelete, label) => h('button', { class: 'del-btn', 'aria-label': 'Remove ' + (label || 'item') + ' from this order', title: 'Remove from this order', onclick: onDelete }, svg(TRASH, 'ico'));
 // "Western Family - Salted Butter, 454 g" → ["Western Family", "Salted Butter, 454 g"]
 function splitName(n) { const i = n.indexOf(' - '); return i > 0 && i < 40 ? [n.slice(0, i), n.slice(i + 3)] : ['', n]; }
@@ -2773,7 +2805,7 @@ function openGroceryList(mode = 'pantry') {
             g.pid && inMeals.has(g.pid) ? h('span', { class: 'tag lock' }, 'Also in this week’s meals') : null)),
         h('div', { class: 'col' }, h('span', { class: 'num nowrap' }, g.skip ? '—' : money(g.qty * (g.sale ?? g.price))),
           h('div', { class: 'row' }, qtyControl(g.skip ? 0 : g.qty, v => { if (v === 0) g.skip = true; else { g.qty = v; g.skip = false; } save(); draw(); }, 0),
-            delBtn(e => { e.preventDefault(); g.skip = true; save(); draw(); }, g.name))));
+            haveBtn(() => haveGroceryItem(g, draw), g.name), delBtn(e => { e.preventDefault(); g.skip = true; save(); draw(); }, g.name))));
     });
     const setAll = on => { for (const [, g] of boxes) g.skip = !on; save(); draw(); };
     count();
