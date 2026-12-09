@@ -1745,7 +1745,7 @@ const DEFAULT_STATE = {
   regen: 0,
   choice: {},
   extras: [],
-  order: { method: 'pickup', date: '', window: '', address: { street: '', unit: '', city: 'Saskatoon', postal: '', notes: '' } },
+  order: { method: 'pickup', date: '', window: '', address: { street: '', unit: '', city: 'Saskatoon', postal: '', phone: '', notes: '' } },
   other: [],
   groceryList: [],
   restockAsked: '',
@@ -2351,8 +2351,9 @@ function renderAuth() {
   const [unF, unI] = field('Unit (optional)', { type: 'text', autocomplete: 'address-line2' });
   const [ciF, ciI] = field('City', { type: 'text', autocomplete: 'address-level2', value: 'Saskatoon' });
   const [poF, poI] = field('Postal code', { type: 'text', autocomplete: 'postal-code', placeholder: 'S7V 1A1', maxlength: '7' });
+  const [phF, phI] = field('Phone number', { type: 'tel', autocomplete: 'tel', inputmode: 'tel', placeholder: '(306) 555-1234' });
   const addrBox = h('details', { class: 'auth-more' }, h('summary', {}, 'Add your delivery address (optional)'),
-    h('p', { class: 'quiet' }, 'Used for delivery orders. You can add or change it later in Profile.'), stF, h('div', { class: 'auth-two' }, unF, poF), ciF);
+    h('p', { class: 'quiet' }, 'Used for delivery orders, with a phone number so the driver can reach you. You can add or change it later in Profile.'), stF, h('div', { class: 'auth-two' }, unF, poF), ciF, phF);
   const [rewF, rewI] = field('More Rewards card number (optional)', { type: 'text', inputmode: 'numeric', autocomplete: 'off', placeholder: 'On the back of your card or in the app' });
   // Password boxes with a Show / Hide button. Sign up also asks for the password twice.
   const EYE = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
@@ -2390,7 +2391,8 @@ function renderAuth() {
       if (stI.value.trim()) {
         const pc = poI.value.toUpperCase().replace(/\s+/g, ''), postal = pc.length === 6 ? pc.slice(0, 3) + ' ' + pc.slice(3) : pc;
         if (!POSTAL.test(postal)) { err.textContent = 'Enter a valid postal code (e.g. S7V 1A1), or leave the address blank.'; addrBox.open = true; return; }
-        address = { street: stI.value.trim(), unit: unI.value.trim(), city: ciI.value.trim() || 'Saskatoon', postal, notes: '' };
+        if (!phoneOk(phI.value)) { err.textContent = 'Add a 10-digit phone number with your address, so the driver can reach you.'; addrBox.open = true; return; }
+        address = { street: stI.value.trim(), unit: unI.value.trim(), city: ciI.value.trim() || 'Saskatoon', postal, phone: cleanPhone(phI.value), notes: '' };
       }
       if (accounts[email]) { err.textContent = 'There’s already an account for that email on this device. Log in instead.'; return; }
       const salt = Math.random().toString(36).slice(2) + Date.now().toString(36);
@@ -2459,6 +2461,7 @@ function renderProfile(main) {
     field('Street address', inp({ value: a.street, autocomplete: 'street-address', placeholder: '123 Main Street', onchange: setA('street') })),
     h('div', { class: 'pf-two' }, field('Unit (optional)', inp({ value: a.unit, onchange: setA('unit') })), field('Postal code', postal)),
     field('City', inp({ value: a.city, autocomplete: 'address-level2', onchange: setA('city') })),
+    field('Phone number', inp({ type: 'tel', inputmode: 'tel', autocomplete: 'tel', value: fmtPhone(a.phone), placeholder: '(306) 555-1234', onchange: e => { if (e.target.value && !phoneOk(e.target.value)) { toast('Enter a 10-digit phone number'); e.target.value = fmtPhone(a.phone); return; } a.phone = cleanPhone(e.target.value); e.target.value = fmtPhone(a.phone); dropSessionCopy('address'); save(); toast('Phone saved'); } }), 'Needed for delivery, so the driver can reach you.'),
     field('Delivery notes (optional)', inp({ value: a.notes, placeholder: 'Side door, buzz 12, leave on porch…', onchange: setA('notes') }), 'Someone needs to be home for delivery, unless your notes say who can accept it.')));
   // Change password
   if (acct) {
@@ -2879,7 +2882,7 @@ function buildOrder(L) {
   const total = items.reduce((t, x) => t + x.lineTotal, 0);
   const fee = fulfilFee();
   const fulfilment = { method: o.method, date: o.date, timeslot: w ? w[1] : '', store: STORE_ADDR, summary: orderSummary(), fee: fee.amount, feeNote: fee.label };
-  if (o.method === 'delivery') fulfilment.address = Object.assign({}, o.address);
+  if (o.method === 'delivery') fulfilment.address = Object.assign({}, o.address, { phone: fmtPhone(o.address.phone) });
   const rec = {
     id, status: 'new', createdAt: new Date().toISOString(),
     customer: Object.assign(session && !session.guest ? { name: session.name, email: session.email } : { name: 'Test user (skipped login)' }, state.rewards ? { moreRewards: state.rewards } : {}),
@@ -3310,6 +3313,10 @@ const localISO = d => { const z = new Date(d.getTime() - d.getTimezoneOffset() *
 function nextDays(n) { const out = []; const d = new Date(); for (let i = 1; i <= n; i++) { const x = new Date(d); x.setDate(d.getDate() + i); out.push(x); } return out; }
 const fmtDay = iso => new Date(iso + 'T12:00:00').toLocaleDateString('en-CA', { weekday: 'short', month: 'short', day: 'numeric' });
 const POSTAL = /^[ABCEGHJ-NPRSTVXY]\d[ABCEGHJ-NPRSTV-Z] ?\d[ABCEGHJ-NPRSTV-Z]\d$/i;
+// Phone for delivery: 10 digits (a leading 1 is dropped). Shown as (306) 555-1234.
+function cleanPhone(v) { let d = String(v || '').replace(/\D/g, ''); if (d.length === 11 && d[0] === '1') d = d.slice(1); return d; }
+const phoneOk = v => cleanPhone(v).length === 10;
+const fmtPhone = v => { const d = cleanPhone(v); return d.length === 10 ? '(' + d.slice(0, 3) + ') ' + d.slice(3, 6) + '-' + d.slice(6) : String(v || ''); };
 function orderProblem() {
   const o = state.order;
   if (!o.date) return 'Choose a ' + (o.method === 'delivery' ? 'delivery' : 'pickup') + ' date';
@@ -3317,6 +3324,7 @@ function orderProblem() {
   if (o.method === 'delivery') {
     if (!o.address.street.trim()) return 'Enter your delivery address';
     if (!POSTAL.test(o.address.postal.trim())) return 'Enter a valid postal code (e.g. S7V 1A1)';
+    if (!phoneOk(o.address.phone)) return 'Add a 10-digit phone number so the driver can reach you';
   }
   return null;
 }
@@ -3325,7 +3333,7 @@ function orderSummary() {
   const when = (o.date ? fmtDay(o.date) : 'date not set') + (w ? ', ' + w[1] : '');
   if (o.method === 'delivery') {
     const a = o.address;
-    return 'Delivery ' + when + ' to ' + [a.unit && 'Unit ' + a.unit, a.street, a.city, a.postal.toUpperCase()].filter(Boolean).join(', ') + (a.notes ? ' — ' + a.notes : '');
+    return 'Delivery ' + when + ' to ' + [a.unit && 'Unit ' + a.unit, a.street, a.city, a.postal.toUpperCase()].filter(Boolean).join(', ') + (phoneOk(a.phone) ? ' · phone ' + fmtPhone(a.phone) : '') + (a.notes ? ' — ' + a.notes : '');
   }
   if (o.method === 'store') return 'Shopped in store at ' + STORE_ADDR;
   return 'Pickup ' + when + ' at ' + STORE_ADDR;
@@ -3484,6 +3492,7 @@ function orderSection() {
           h('label', { class: 'field grow' }, 'Unit (optional)', h('input', { type: 'text', value: a.unit, onchange: setv(a, 'unit') })),
           h('label', { class: 'field grow' }, 'Postal code', h('input', { type: 'text', autocomplete: 'postal-code', value: a.postal, placeholder: 'S7V 1A1', maxlength: '7', onchange: e => { const v = e.target.value.toUpperCase().replace(/\s+/g, ''); a.postal = v.length === 6 ? v.slice(0, 3) + ' ' + v.slice(3) : v; e.target.value = a.postal; save(); summary.textContent = orderSummary(); } }))),
         h('label', { class: 'field' }, 'City', h('input', { type: 'text', autocomplete: 'address-level2', value: a.city, onchange: setv(a, 'city') })),
+        h('label', { class: 'field' }, 'Phone number for the driver', h('input', { type: 'tel', autocomplete: 'tel', inputmode: 'tel', value: fmtPhone(a.phone), placeholder: '(306) 555-1234', onchange: e => { if (e.target.value && !phoneOk(e.target.value)) { toast('Enter a 10-digit phone number'); return; } a.phone = cleanPhone(e.target.value); e.target.value = fmtPhone(a.phone); save(); summary.textContent = orderSummary(); } })),
         h('label', { class: 'field' }, 'Delivery notes (optional)', h('input', { type: 'text', value: a.notes, placeholder: 'Side door, buzz 12, leave on porch…', onchange: setv(a, 'notes') })),
         h('p', { class: 'quiet' }, 'Save-On checks that your postal code is in its delivery area. Someone needs to be home, unless your notes say who can accept the order.')),
     h('h3', {}, (o.method === 'delivery' ? 'Delivery' : 'Pickup') + ' date'),
