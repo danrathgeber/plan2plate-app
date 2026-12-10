@@ -15,7 +15,6 @@
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700;9..40,800&family=Oswald:wght@500;600&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 <title>Plan 2 Plate</title>
-<meta name="claude:search" content="A mobile meal-planning app prototype that builds a weekly menu from your pantry, sales and preferences, then makes a grocery list with real store prices. Plan, pantry, list, cook and savings tabs with recipe photos. Also called a meal planner, grocery list app or recipe planner.">
 <style>
 :root {
   --ink: #1F3B2D; --paper: #F7F5EF; --sage: #E6EDE4; --card: #FFFDF8; --muted: #4A564E;
@@ -1995,7 +1994,7 @@ function hash(s) { let x = 0; for (const c of s) x = (x * 31 + c.charCodeAt(0)) 
 function seedKey() { return weekSeed() + '#' + (state.regen || 0); }
 function weekSeed() { const d = new Date(); const onejan = new Date(d.getFullYear(), 0, 1); return d.getFullYear() + '-' + Math.ceil(((d - onejan) / 864e5 + onejan.getDay() + 1) / 7); }
 
-// ---------- safety rules (fixed code, never left to AI) ----------
+// ---------- safety rules (fixed code) ----------
 function recipeLabel(r) {
   const tags = new Set(), may = new Set();
   for (const [pid] of r.ing) {
@@ -2329,7 +2328,7 @@ function computeList() {
   };
 }
 
-// ---------- AI scan (works when the page runs as a Claude artifact) ----------
+// ---------- photo scan (works in the hosted demo) ----------
 let samplePromise = null;
 function getSample() {
   if (!samplePromise) {
@@ -2342,9 +2341,9 @@ function getSample() {
 const MAX_SCAN_PHOTOS = 10;
 async function scanPhotos(files) {
   const sample = await getSample();
-  if (!sample) return { error: 'AI scan works in the hosted demo only. Add items by hand, or load the sample fridge.' };
+  if (!sample) return { error: 'Photo scan works in the hosted demo only. Add items by hand, or load the sample fridge.' };
   const limits = await sample.limits().catch(() => ({}));
-  if (!limits.images) return { error: 'This view cannot send photos to the AI. Add items by hand instead.' };
+  if (!limits.images) return { error: 'This view can’t scan photos. Add items by hand instead.' };
   const catalogue = PRODUCTS.map(p => `${p.id}: ${p.name} (unit ${p.unit})`).join('\n');
   const prompt = 'You are looking at photos of a household fridge, freezer or pantry. ' +
     'Identify grocery items you can actually see and match each one to the closest product id in this list. ' +
@@ -2352,7 +2351,7 @@ async function scanPhotos(files) {
     'Be conservative: if unsure of the amount, estimate low.\n\nProducts:\n' + catalogue +
     '\n\nAnswer with JSON only: {"items":[{"id":"<product id>","qty":<number>,"note":"<what you saw, max 6 words>"}]}';
   try {
-    // Up to MAX_SCAN_PHOTOS photos. If the AI takes fewer images per request, send them in batches.
+    // Up to MAX_SCAN_PHOTOS photos, sent in batches if the scanner takes fewer at a time.
     const per = Math.max(1, Math.min(MAX_SCAN_PHOTOS, typeof limits.images === 'number' ? limits.images : MAX_SCAN_PHOTOS));
     const pics = files.slice(0, MAX_SCAN_PHOTOS), found = {};
     for (let i = 0; i < pics.length; i += per) {
@@ -2365,8 +2364,8 @@ async function scanPhotos(files) {
     }
     return { items: Object.values(found) };
   } catch (e) {
-    if (e && e.code === 'not_granted') return { error: 'AI access was not granted, so add items by hand.' };
-    if (e && e.code === 'rate_limited') return { error: 'The AI is busy. Try again in a minute.' };
+    if (e && e.code === 'not_granted') return { error: 'Photo scanning wasn’t allowed, so add items by hand.' };
+    if (e && e.code === 'rate_limited') return { error: 'The scanner is busy. Try again in a minute.' };
     return { error: 'The scan did not work this time. Try clearer photos, or add items by hand.' };
   }
 }
@@ -2638,7 +2637,7 @@ function renderProfile(main) {
   // More Rewards
   const rew = inp({ inputmode: 'numeric', value: state.rewards || '', placeholder: 'Card number' });
   main.append(h('div', { class: 'card pf-card' }, h('h3', {}, 'More Rewards'),
-    field('Card number', rew, 'Optional. Claude makes sure it’s linked to your Save-On account when it places your order, so you earn points.'),
+    field('Card number', rew, 'Optional. We make sure it’s linked to your Save-On account when we place your order, so you earn points.'),
     saveRow([rew], () => {
       const v = rew.value.replace(/[\s-]/g, '');
       if (v && !/^\d{8,20}$/.test(v)) return 'Use digits only (8 to 20 of them).';
@@ -2655,7 +2654,7 @@ function renderProfile(main) {
     h('div', { class: 'pf-two' }, field('Unit (optional)', unI), field('Postal code', poI)),
     field('City', ciI),
     field('Phone number', phI, 'Needed for delivery, so the driver can reach you.'),
-    field('Delivery notes (optional)', noI, 'Someone needs to be home for delivery, unless your notes say who can accept it.'),
+    field('Delivery notes (optional)', noI, 'Tell the driver where to leave your order or how to get to you, e.g. “Leave at front door” or “Buzz 12”.'),
     saveRow([stI, unI, poI, ciI, phI, noI], () => {
       const v = poI.value.toUpperCase().replace(/\s+/g, ''), pc = v.length === 6 ? v.slice(0, 3) + ' ' + v.slice(3) : v;
       if (pc && !POSTAL.test(pc)) return 'Enter a valid postal code (e.g. S7V 1A1).';
@@ -3022,7 +3021,7 @@ function renderList(main) {
   main.append(
     h('div', { class: 'card place-card' },
       h('h3', {}, 'Ready to order?'),
-      h('p', { class: 'quiet' }, 'Place order sends this list to Claude, which fills your Save-On-Foods cart and stops for you to check the total and pay.'),
+      h('p', { class: 'quiet' }, 'Place order sends us your list. We fill your Save-On-Foods cart, then stop for you to check the total and pay.'),
       h('p', { class: 'quiet' }, 'Groceries ' + money(L.cost + extrasTotal()) + ' · ' + fulfilFee().label + '. Save-On charges the prices on the ' + (state.order.method === 'delivery' ? 'delivery' : 'pickup') + ' day, and weighed items by actual weight.'),
       L.cost + extrasTotal() < MIN_ORDER ? h('p', { class: 'min-warn' }, '⚠️ Save-On’s minimum online order is ' + money(MIN_ORDER) + '. Add ' + money(MIN_ORDER - L.cost - extrasTotal()) + ' more to place it.') : null,
       h('button', { class: 'btn accent place-btn', onclick: () => tryPlaceOrder(L) }, '🛒 Place order · ' + money(L.cost + extrasTotal()))));
@@ -3068,9 +3067,9 @@ function openShortWarning(S, L) {
       h('button', { class: 'btn', onclick: () => jumpToRow(S[0].r.p.id) }, 'Fix it'),
       h('button', { class: 'btn secondary', onclick: () => { closeSheet(); placeOrder(L); } }, 'Order anyway')));
 }
-// ---------- place order: hand the list to Claude ----------
-// In the Claude-hosted app the order is saved to the artifact's database ("orders" collection), where
-// Claude can read it and fill the Save-On-Foods cart. Elsewhere it's copied for pasting into Claude.
+// ---------- place order ----------
+// In the hosted demo the order is saved to its "orders" database, ready to fill the Save-On-Foods cart.
+// Elsewhere it's shown so it can be copied and sent.
 let dbPromise = null;
 function getDb() {
   if (!dbPromise) dbPromise = (window.claude && typeof window.claude.use === 'function') ? window.claude.use('db').catch(() => null) : Promise.resolve(null);
@@ -3112,7 +3111,7 @@ function buildOrder(L) {
       'Stop at checkout and show the user the cart and total. Only the user confirms and pays.',
     ],
   };
-  rec.claudeText = orderText(rec);
+  rec.orderBody = orderText(rec);
   return rec;
 }
 function orderText(rec) {
@@ -3134,23 +3133,23 @@ async function sendOrder(rec) {
 }
 function placeOrder(L) {
   const rec = buildOrder(L);
-  state.orders = (state.orders || []).concat({ id: rec.id, createdAt: rec.createdAt, text: rec.claudeText, sent: false }).slice(-10);
+  state.orders = (state.orders || []).concat({ id: rec.id, createdAt: rec.createdAt, text: rec.orderBody, sent: false }).slice(-10);
   markOrdered(L);
   const mine = state.orders[state.orders.length - 1];
   sendOrder(rec).then(ok => {
     mine.sent = ok; save();
-    if (ok) toast('Order ' + rec.id + ' sent to Claude');
+    if (ok) toast('Order ' + rec.id + ' sent');
     openOrderSent(rec, ok);
   });
 }
 function openOrderSent(rec, ok) {
-  const box = h('textarea', { class: 'copy', readonly: true }, rec.claudeText);
-  openSheet(h('h2', {}, ok ? '✅ Order sent to Claude' : '✅ Order ready for Claude'),
+  const box = h('textarea', { class: 'copy', readonly: true }, rec.orderBody);
+  openSheet(h('h2', {}, ok ? '✅ Order sent' : '✅ Order ready to send'),
     h('p', { class: 'quiet' }, ok
-      ? 'Order ' + rec.id + ' is saved where Claude can read it. Ask Claude to “submit my Plan 2 Plate order” and it will fill your Save-On-Foods cart, then stop for you to check the total and pay.'
-      : 'Copy the order below and paste it into a chat with Claude. Claude will fill your Save-On-Foods cart, then stop for you to check the total and pay.'),
+      ? 'We’ve got order ' + rec.id + '. We’ll fill your Save-On-Foods cart, then stop for you to check the total and pay.'
+      : 'Copy the order below and send it to us. We’ll fill your Save-On-Foods cart, then stop for you to check the total and pay.'),
     h('div', { class: 'row wrap', style: 'margin:10px 0' },
-      h('button', { class: 'btn', onclick: async () => { try { await navigator.clipboard.writeText(rec.claudeText); toast('Order copied'); } catch (e) { box.select(); toast('Select the text and copy it'); } } }, ok ? 'Copy order' : 'Copy order for Claude'),
+      h('button', { class: 'btn', onclick: async () => { try { await navigator.clipboard.writeText(rec.orderBody); toast('Order copied'); } catch (e) { box.select(); toast('Select the text and copy it'); } } }, ok ? 'Copy order' : 'Copy order'),
       h('button', { class: 'btn secondary', onclick: () => closeSheet() }, 'Done')),
     box);
 }
@@ -3505,7 +3504,7 @@ function openRestock() { openGroceryList('order'); }
 
 // ---------- pickup or delivery ----------
 const STORE_ADDR = 'Save-On-Foods Brighton, 151 Gibson Bend, Saskatoon';
-// One-hour timeslots, 8 am to 8 pm. Save-On shows which are open at checkout; Claude takes this one or the nearest.
+// One-hour timeslots, 8 am to 8 pm. Save-On shows which are open at checkout; we book this one or the nearest.
 const hr = h24 => (h24 % 12 || 12) + (h24 < 12 ? ' am' : ' pm');
 const WINDOWS = Array.from({ length: 12 }, (_, i) => { const a = 8 + i; return ['h' + a, hr(a) + ' – ' + hr(a + 1), a < 12 ? 'Morning' : a < 17 ? 'Afternoon' : 'Evening']; });
 const MIN_ORDER = 40; // Save-On-Foods online minimum, before fees and taxes
@@ -3513,7 +3512,7 @@ const isWeekend = iso => { const d = new Date(iso + 'T12:00:00').getDay(); retur
 // Pickup: $1.95 weekdays, $2.95 weekends, plus GST. Delivery fees vary by timeslot (shown at Save-On checkout).
 function fulfilFee() {
   const o = state.order;
-  if (o.method === 'delivery') return { amount: null, label: 'Delivery fee depends on the timeslot. Claude finds the exact fee when it books your slot and tells you before you pay' };
+  if (o.method === 'delivery') return { amount: null, label: 'Delivery fee depends on the timeslot. We find the exact fee when we book your slot and show it to you before you pay' };
   const amt = o.date && isWeekend(o.date) ? 2.95 : 1.95;
   return { amount: amt, label: 'Pickup fee ' + money(amt) + ' + GST' + (o.date ? '' : ' ($2.95 on weekends)') };
 }
@@ -3703,7 +3702,7 @@ function orderSection() {
         h('label', { class: 'field' }, 'City', h('input', { type: 'text', autocomplete: 'address-level2', value: a.city, onchange: setv(a, 'city') })),
         h('label', { class: 'field' }, 'Phone number for the driver', h('input', { type: 'tel', autocomplete: 'tel', inputmode: 'tel', value: fmtPhone(a.phone), placeholder: '(306) 555-1234', onchange: e => { if (e.target.value && !phoneOk(e.target.value)) { toast('Enter a 10-digit phone number'); return; } a.phone = cleanPhone(e.target.value); e.target.value = fmtPhone(a.phone); save(); summary.textContent = orderSummary(); } })),
         h('label', { class: 'field' }, 'Delivery notes (optional)', h('input', { type: 'text', value: a.notes, placeholder: 'Side door, buzz 12, leave on porch…', onchange: setv(a, 'notes') })),
-        h('p', { class: 'quiet' }, 'Save-On checks that your postal code is in its delivery area. Someone needs to be home, unless your notes say who can accept the order.')),
+        h('p', { class: 'quiet' }, 'Save-On checks that your postal code is in its delivery area. Use the delivery notes to say where to leave your order, e.g. “Leave at front door”.')),
     h('h3', {}, (o.method === 'delivery' ? 'Delivery' : 'Pickup') + ' date'),
     h('div', { class: 'days' }, ...nextDays(7).map(d => { const iso = localISO(d);
       return h('button', { class: 'chip day' + (o.date === iso ? ' on' : ''), 'aria-pressed': o.date === iso ? 'true' : 'false', onclick: () => { o.date = iso; save(); render(); } },
@@ -3712,7 +3711,7 @@ function orderSection() {
     ...['Morning', 'Afternoon', 'Evening'].map(part => h('div', { class: 'slot-group' }, h('div', { class: 'slot-label' }, part),
       h('div', { class: 'row wrap slots' }, ...WINDOWS.filter(w => w[2] === part).map(([k, l]) =>
         h('button', { class: 'chip slot' + (o.window === k ? ' on' : ''), 'aria-pressed': o.window === k ? 'true' : 'false', onclick: () => { o.window = k; save(); render(); } }, l))))),
-    h('p', { class: 'quiet' }, 'Save-On shows which slots are open at checkout. Claude books this one, or checks with you if it’s full.'),
+    h('p', { class: 'quiet' }, 'Save-On shows which slots are open at checkout. We book this one, or check with you if it’s full.'),
     h('p', { class: 'quiet fee-line' }, fulfilFee().label + '.'),
     h('h3', {}, 'Substitutions'),
     h('p', { class: 'quiet sub-note' }, 'Substitutions are always on: if an item is out of stock, the shopper swaps in the similar product shown under it. P2P picks each one to fit your allergies and food preferences.'),
@@ -4103,25 +4102,25 @@ function storeLink(p) {
 }
 
 // ---------- cook this week ----------
-// The latest order, with what Claude reported back (status, the real fee, Save-On's total).
+// The latest order, with what came back from ordering (status, the real fee, Save-On's total).
 function lastOrderCard() {
   const last = (state.orders || [])[(state.orders || []).length - 1];
   if (!last) return null;
-  const STATUS = { new: 'Sent to Claude', in_cart: 'In your Save-On cart, waiting for you to pay', placed: 'Placed with Save-On-Foods' };
-  const info = h('div', { class: 'quiet' }, last.sent ? 'Checking for updates from Claude…' : 'Not sent yet: copy it to Claude.');
+  const STATUS = { new: 'Order sent', in_cart: 'In your Save-On cart, waiting for you to pay', placed: 'Placed with Save-On-Foods' };
+  const info = h('div', { class: 'quiet' }, last.sent ? 'Checking for updates…' : 'Not sent yet: copy the order and send it to us.');
   const card = h('div', { class: 'card order-status' }, h('h3', {}, '🧾 Order ' + last.id), info,
-    h('button', { class: 'linkish', onclick: () => openOrderSent({ id: last.id, claudeText: last.text }, last.sent) }, 'View or copy the order'));
+    h('button', { class: 'linkish', onclick: () => openOrderSent({ id: last.id, orderBody: last.text }, last.sent) }, 'View or copy the order'));
   if (last.sent) getDb().then(async db => {
-    if (!db) { info.textContent = 'Sent to Claude.'; return; }
+    if (!db) { info.textContent = 'Order sent.'; return; }
     try {
       const d = await db.doc('orders/' + last.id).get();
       const r = d && typeof d.data === 'function' ? d.data() : d;
-      if (!r) { info.textContent = 'Sent to Claude.'; return; }
+      if (!r) { info.textContent = 'Order sent.'; return; }
       const f = r.fulfilment || {}, t = r.totals || {};
       info.replaceChildren(h('div', {}, STATUS[r.status] || r.status),
         f.actualFee != null ? h('div', {}, (f.method === 'delivery' ? 'Delivery' : 'Pickup') + ' fee: ' + money(Number(f.actualFee))) : h('div', {}, f.feeNote || ''),
         t.cartTotal != null ? h('div', {}, 'Save-On total: ' + money(Number(t.cartTotal))) : null);
-    } catch (e) { info.textContent = 'Sent to Claude.'; }
+    } catch (e) { info.textContent = 'Order sent.'; }
   });
   return card;
 }
@@ -4197,7 +4196,7 @@ render();
 startCloud();
 
 // ---------- installable app (Android "Install app") ----------
-// Only on the real site: the Claude preview runs in a frame where this doesn't apply.
+// Only on the real site: the demo preview runs in a frame where this doesn't apply.
 var installPrompt = null;
 if ('serviceWorker' in navigator && /plan2plate\.com$|github\.io$|^localhost$/.test(location.hostname)) {
   window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
