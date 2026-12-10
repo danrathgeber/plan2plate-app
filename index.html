@@ -3610,7 +3610,7 @@ function openWrap(after, init) {
       h('div', { class: 'row' }, recipeArt(r, 'thumb'), h('div', { class: 'grow' }, h('b', {}, r.name), h('div', { class: 'row wrap seg' }, chip('cooked', '✓ Made'), chip('skipped', '✗ Not made')))),
       v === 'skipped' ? h('label', { class: 'row check' },
         h('input', { type: 'checkbox', checked: carry.get(m), onchange: e => carry.set(m, e.target.checked) }),
-        h('span', {}, 'Make it next week instead. It uses the food you already have, so only missing or expired items are ordered.')) : null);
+        h('span', {}, 'Make it next week instead. It takes the place of one of next week’s ' + ({ breakfast: 'breakfasts', lunch: 'lunches', supper: 'suppers' }[m.type] || 'meals') + ' and uses the food you already have, so only missing or expired items are ordered.')) : null);
   }));
   const setAll = k => { for (const m of meals) pick.set(m, k); draw(); };
   draw();
