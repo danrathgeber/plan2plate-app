@@ -3660,8 +3660,15 @@ function editWrap() {
   state.pantry = u.pantry; state.groceryList = u.groceryList; state.carry = u.carry; state.cooking = u.cooking;
   state.plan = state.plan.filter(m => !(m.carried && u.carried.includes(m.rid)));
   const picks = u.picks;
-  state.wrapUndo = null; state.wrapAsked = null; save(); render();
-  openWrap(null, picks);
+  state.wrapUndo = null; state.wrapAsked = planSig(); save(); render();
+  openWrap(() => { topUpPlan(); save(); render(); }, picks);
+}
+// Fill the plan back up to the household's meal counts without changing the meals already in it.
+function topUpPlan() {
+  const was = state.plan.map(m => [m, m.locked]);
+  for (const m of state.plan) m.locked = true;
+  buildPlan();
+  for (const [m, l] of was) m.locked = l;
 }
 function wrapCard() {
   const u = state.wrapUndo; if (!u || !u.picks) return null;
@@ -4516,16 +4523,16 @@ function renderCook(main) {
           h('div', {}, h('span', { class: 'tag' }, r.time + ' min'), h('span', { class: 'tag' }, r.steps.length + ' steps'),
             !m.done && shortestShelf(r) <= 4 ? h('span', { class: 'tag warn' }, 'Use first') : null,
             m.done ? h('span', { class: 'tag sale' }, 'Made ✓') : null,
-            m.skipped ? h('span', { class: 'tag' }, 'Skipped: food stays in your pantry') : null)),
+            m.skipped ? h('span', { class: 'tag' }, 'Not made: food stays in your pantry') : null)),
         h('div', { class: 'col' },
           h('button', { class: 'btn small' + (m.done ? ' secondary' : ''), onclick: () => openSteps(m) }, m.done ? 'View' : 'Start'),
           m.done ? null : m.skipped
             ? h('div', { class: 'row' },
               m.carried ? h('span', { class: 'quiet' }, 'In next week’s plan') : h('button', { class: 'linkish', onclick: () => { carryMeal(m); save(); render(); toast('Added to next week. It uses the food you already have.'); } }, 'Add to next week'),
-              h('button', { class: 'linkish', onclick: () => { uncarry(m); m.skipped = false; save(); render(); } }, 'Undo skip'))
+              h('button', { class: 'linkish', onclick: () => { uncarry(m); m.skipped = false; save(); render(); } }, 'Undo'))
             : h('div', { class: 'row' },
               h('button', { class: 'linkish', title: 'Made it without the steps', onclick: () => { cookMeal(m); save(); render(); toast('Marked made. Pantry updated.'); } }, 'Made'),
-              h('button', { class: 'linkish', title: 'Not making it: its food stays free for next week', onclick: () => { m.skipped = true; save(); render(); toast('Skipped. Its ingredients can go into next week’s plan.'); } }, 'Skip')))));
+              h('button', { class: 'linkish', title: 'Not making it: its food stays free for next week', onclick: () => { m.skipped = true; save(); render(); toast('Marked not made. Its ingredients can go into next week’s plan.'); } }, 'Not made')))));
     }
   }
 }
