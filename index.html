@@ -271,7 +271,7 @@ h2, h3 { color: var(--ink); }
 .chip.on { background: var(--brand-dark); border-color: var(--brand-dark); color: #fff; }
 nav.tabs button.on { color: var(--brand-dark); }
 nav.tabs button.on .tab-ico, nav.tabs button.on svg { color: var(--brand-dark); }
-.savebar { background: var(--brand-tint); border-color: #BFE8CC; color: var(--brand-deep); }
+.savebar { background: var(--brand-tint); border-color: var(--brand-line, #BFE8CC); color: var(--brand-deep); }
 .lockbtn.on { background: var(--brand); color: #fff; }
 input[type=checkbox] { accent-color: var(--brand-dark); }
 .order-check input, label.check input[type=checkbox] { accent-color: var(--brand-dark); }
@@ -348,7 +348,7 @@ input[type=checkbox] { accent-color: var(--brand-dark); }
 }
 @media (min-width: 1500px) { main .pantry-list { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .grocery-note-row { align-items: center; }
-.grocery-note { flex: 1 1 260px; margin: 0; font-size: 14px; line-height: 1.4; color: var(--brand-deep, #0F5A2B); background: var(--brand-tint, #E8F7EE); border: 1px solid #BFE8CC; border-radius: 12px; padding: 9px 12px; }
+.grocery-note { flex: 1 1 260px; margin: 0; font-size: 14px; line-height: 1.4; color: var(--brand-deep, #0F5A2B); background: var(--brand-tint, #E8F7EE); border: 1px solid var(--brand-line, #BFE8CC); border-radius: 12px; padding: 9px 12px; }
 /* savings breakdown */
 .save-split h3 { margin: 0 0 10px; }
 .split-bar { display: flex; height: 12px; border-radius: 8px; overflow: hidden; background: #E9EFEA; margin-bottom: 12px; }
@@ -607,6 +607,13 @@ nav.tabs button span { white-space: nowrap; }
 .cook-count { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 2px; }
 .cook-count .tag { font-size: 14px; font-weight: 700; }
 .cook-skip { gap: 14px; margin-top: 6px; }
+
+/* rating buttons and Close: even spacing, clear of the phone's gesture bar */
+.thumbs { display: flex; gap: 10px; margin: 6px 0 0; }
+.thumbs button { flex: 1; padding: 12px 10px; white-space: nowrap; }
+.sheet-close { margin-top: 22px; }
+.sheet-close .btn { width: 100%; }
+.sheet .panel { padding-bottom: calc(28px + env(safe-area-inset-bottom)); }
 
 </style>
 </head>
@@ -4357,7 +4364,7 @@ function openCook(m) {
     h('div', { class: 'row thumbs' },
       h('button', { class: rating > 0 ? 'on' : '', onclick: () => rate(1) }, '👍 Make again'),
       h('button', { class: rating < 0 ? 'on' : '', onclick: () => rate(-1) }, '👎 Not for us')),
-    h('p', {}, h('button', { class: 'btn secondary', onclick: closeSheet }, 'Close')));
+    h('div', { class: 'sheet-close' }, h('button', { class: 'btn secondary', onclick: closeSheet }, 'Close')));
 }
 
 function alternatives(type, excludeId) {
@@ -4461,16 +4468,27 @@ function reuseNote(v) {
 const LOGO_KEY = 'p2p-brand-logo';
 function getLogo() { try { return localStorage.getItem(LOGO_KEY) || ''; } catch (e) { return ''; } }
 function setLogo(v) { try { v ? localStorage.setItem(LOGO_KEY, v) : localStorage.removeItem(LOGO_KEY); } catch (e) { toast('Could not store the logo in this browser'); } }
+// Mix a #rrggbb colour toward white (amt > 0) or black (amt < 0).
+function shade(hex, amt) {
+  const n = parseInt(hex.slice(1), 16), c = [n >> 16, (n >> 8) & 255, n & 255].map(v => Math.round(amt >= 0 ? v + (255 - v) * amt : v * (1 + amt)));
+  return '#' + c.map(v => v.toString(16).padStart(2, '0')).join('');
+}
 function textOn(hex) {
   const n = parseInt(hex.slice(1), 16), r = n >> 16, g = (n >> 8) & 255, b = n & 255;
   return (0.299 * r + 0.587 * g + 0.114 * b) > 160 ? '#1a1a1a' : '#ffffff';
 }
 function applyBrand() {
   const b = state.brand || {}, st = document.documentElement.style;
+  // The Plan 2 Plate green comes from the --brand family; a grocer's colours replace all of it,
+  // so buttons, chips, links, ticks and tints follow the grocer too.
+  const KEYS = ['--primary', '--on-primary', '--accent', '--accent-soft', '--brand', '--brand-dark', '--brand-deep', '--brand-tint', '--brand-line', '--sage'];
   if (b.on) {
-    st.setProperty('--primary', b.primary); st.setProperty('--on-primary', textOn(b.primary));
+    const dark = shade(b.primary, textOn(b.primary) === '#ffffff' ? 0 : -0.35); // dark enough for white text
+    st.setProperty('--primary', dark); st.setProperty('--on-primary', '#ffffff');
     st.setProperty('--accent', b.accent); st.setProperty('--accent-soft', b.accent + '22');
-  } else ['--primary', '--on-primary', '--accent', '--accent-soft'].forEach(k => st.removeProperty(k));
+    st.setProperty('--brand', b.primary); st.setProperty('--brand-dark', dark); st.setProperty('--brand-deep', shade(b.primary, -0.55));
+    st.setProperty('--brand-tint', shade(b.primary, 0.9)); st.setProperty('--brand-line', shade(b.primary, 0.7)); st.setProperty('--sage', shade(b.primary, 0.88));
+  } else KEYS.forEach(k => st.removeProperty(k));
 }
 function brandHeader() {
   const b = state.brand || {};
@@ -4806,7 +4824,7 @@ function openSteps(m, i = -1) {
       h('div', { class: 'row thumbs' },
         h('button', { class: rating > 0 ? 'on' : '', onclick: () => rate(1) }, '👍 Make again'),
         h('button', { class: rating < 0 ? 'on' : '', onclick: () => rate(-1) }, '👎 Not for us')),
-      h('p', {}, h('button', { class: 'btn secondary', onclick: closeSheet }, 'Close')));
+      h('div', { class: 'sheet-close' }, h('button', { class: 'btn secondary', onclick: closeSheet }, 'Close')));
     return;
   }
   openSheet(
