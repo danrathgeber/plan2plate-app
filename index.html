@@ -541,6 +541,8 @@ nav.tabs button span { white-space: nowrap; }
 /* Next step is quieter than each page's own main button (e.g. Place order) */
 .flow-nav .flow-next { background: #E6F6EC; color: #15703A; border: 1px solid #BFE6CC; box-shadow: none; }
 .flow-nav .flow-next:hover { background: #D7F0E0; }
+.add-note { margin-top: 6px; }
+.people-n { min-width: 28px; text-align: center; font-weight: 700; }
 
 </style>
 </head>
@@ -2093,7 +2095,7 @@ function reservedTotals() {
   const t = {};
   for (const m of (state.cooking && state.cooking.meals) || []) {
     if (m.done || m.skipped || !RMAP[m.rid]) continue;
-    const r = RMAP[m.rid], f = factor(r.type);
+    const r = RMAP[m.rid], f = mealFactor(m);
     for (const [pid, q] of r.ing) t[pid] = (t[pid] || 0) + q * f;
   }
   return t;
@@ -2117,7 +2119,7 @@ function deductPantry(pid, amount) {
 }
 function cookMeal(m) {
   if (m.done) return;
-  const r = RMAP[m.rid], f = factor(r.type);
+  const r = RMAP[m.rid], f = mealFactor(m);
   for (const [pid, q] of r.ing) deductPantry(pid, q * f);
   m.done = true; m.skipped = false;
 }
@@ -2140,6 +2142,9 @@ function addToGroceryList(g) {
 
 // ---------- planner ----------
 const factor = type => state.household.people[type] / 4;
+// A meal can feed a different number of people than the household default (e.g. an added meal for guests).
+const peopleOf = m => (m && m.people) || state.household.people[m.type || (RMAP[m.rid] || {}).type];
+const mealFactor = m => peopleOf(m) / 4;
 // Quality: fresh produce, fresh meat and fish, and hand-written recipes score higher;
 // frozen, canned and ready-made sauces score lower. Cost per serving pulls the other way.
 const QUALITY = { salmon: 2, shrimp: 1.5, chicken: 1.2, chickenthigh: 1, pork: 1, whitefish: 0.6, beef: 0.6, groundturkey: 0.6, sausage: 0.2, bacon: 0.2,
@@ -2151,7 +2156,7 @@ function qualityOf(r) {
   const pts = r.ing.reduce((t, [pid]) => t + (QUALITY[pid] ?? AISLE_Q[PMAP[pid].aisle] ?? 0), 0) / r.ing.length;
   return (qualityCache[r.id] = pts * 6 + (r.id[0] === 'g' ? 0 : 1.5));
 }
-const servingsOf = r => state.household.people[r.type];
+const servingsOf = r => (r && r.people) || state.household.people[r.type];
 // Variety vs. reuse: 0 = most variety, 100 = most reuse of pantry and this week's packages.
 const PROTEINS = new Set(['chicken', 'chickenthigh', 'beef', 'groundturkey', 'pork', 'sausage', 'bacon', 'salmon', 'whitefish', 'shrimp', 'tuna', 'tofu', 'chickpeas', 'blackbeans', 'kidneybeans', 'lentils', 'eggs', 'turkey', 'ham', 'pepperoni', 'hummus', 'cottagecheese', 'yogurt']);
 const mainCache = {};
@@ -2306,7 +2311,7 @@ const isFresh = pid => ((PMAP[pid] && PMAP[pid].shelf) || 365) <= FRESH_DAYS;
 function computeList() {
   const needs = {};
   for (const m of state.plan) {
-    const r = RMAP[m.rid], f = factor(r.type);
+    const r = RMAP[m.rid], f = mealFactor(m);
     for (const [pid, q] of r.ing) needs[pid] = (needs[pid] || 0) + q * f;
   }
   const pantry = availableTotals();
@@ -2336,7 +2341,7 @@ function computeList() {
   let carriedValue = 0;
   const left = Object.assign({}, pantry);
   for (const m of state.plan.filter(m => m.carried)) {
-    const r = RMAP[m.rid], f = factor(r.type);
+    const r = RMAP[m.rid], f = mealFactor(m);
     for (const [pid, q] of r.ing) { const take = Math.min(q * f, left[pid] || 0); left[pid] = (left[pid] || 0) - take; carriedValue += take * prod(pid).price / prod(pid).size; }
   }
   return {
@@ -2838,7 +2843,8 @@ function renderPlan(main) {
     h('p', { class: 'quiet' }, 'Built from your settings, pantry and this week’s sales. Lock the meals you like, then Regenerate to replace the rest, or Swap one meal at a time.'),
     h('div', { class: 'row wrap' },
       h('button', { class: 'btn', onclick: () => { if (!state.plan.length && state.cooking) { planNextWeek(); return; } buildPlan({ regen: true }); save(); render(); toast(state.plan.some(m => m.locked) ? 'New meals for everything not locked' : 'New plan built'); } }, state.plan.length ? '↻ Regenerate' : state.cooking && state.cooking.meals.length ? 'Plan next week' : 'Build my plan'),
-      h('button', { class: 'btn secondary', onclick: () => openPicker() }, '+ Add a meal')));
+      state.plan.length ? h('button', { class: 'btn secondary', onclick: () => openPicker() }, '+ Add a meal') : null),
+    state.plan.length ? h('p', { class: 'quiet add-note' }, '+ Add a meal: pick any recipe to add on top of your plan, like a favourite, a craving or a night with guests. You choose how many people it feeds, and its ingredients are added to your cart.') : null);
   if (!state.plan.length) {
     const c = state.cooking;
     main.append(c && c.meals.length
@@ -2865,7 +2871,7 @@ function renderPlan(main) {
         recipeArt(r, 'thumb', () => openCook(m)),
         h('div', { class: 'grow' },
           h('h3', { onclick: () => openCook(m) }, r.name),
-          h('div', {}, h('span', { class: 'tag' }, r.time + ' min'), h('span', { class: 'tag' }, '≈ ' + money(mealCost(r))),
+          h('div', {}, h('span', { class: 'tag' }, r.time + ' min'), h('span', { class: 'tag' }, '≈ ' + money(mealCost(r) * peopleOf(m) / state.household.people[r.type])), m.people ? h('span', { class: 'tag' }, 'Serves ' + m.people) : null,
             usesSoon ? h('span', { class: 'tag warn' }, 'Uses food going off') : null,
             onSale ? h('span', { class: 'tag sale' }, 'On sale') : null,
             m.carried ? h('span', { class: 'tag sale' }, '♻️ From last week · uses food you have') : m.locked ? h('span', { class: 'tag lock' }, 'Locked') : null,
@@ -3105,7 +3111,7 @@ function renderList(main) {
   if (unmarked().length) {
     main.append(h('div', { class: 'card row' },
       h('div', { class: 'grow' }, h('b', {}, unmarked().length + ' meal' + (unmarked().length > 1 ? 's' : '') + ' from your last order not marked'),
-        h('div', { class: 'quiet' }, 'Tell P2P which were cooked or skipped so your pantry is right.')),
+        h('div', { class: 'quiet' }, 'Tell P2P which were made or skipped so your pantry is right.')),
       h('button', { class: 'btn small', onclick: () => openWrap() }, 'Review')));
     if (state.wrapAsked !== planSig()) setTimeout(() => openWrap(), 0);
   }
@@ -3342,10 +3348,10 @@ function markOrdered(L) {
   const groceriesDay = state.order.method !== 'store' && state.order.date ? state.order.date : today(); // the plan's week starts when the food arrives
   state.order.date = ''; state.order.window = ''; // keep pickup/delivery choice and address for next week
   state.history.push({ date: today(), fulfil, cost: L.cost + ex, saved: L.saved, salePart: L.salePart, pantryPart: L.pantryPart, shelfPart: L.shelfPart, reused: L.carriedValue, meals: state.plan.length, freshItems: L.rows.filter(r => r.fresh && r.pantrySave > 0.005).map(r => [r.p.id, Math.round(r.pantrySave * 100) / 100]) });
-  state.cooking = { date: today(), start: groceriesDay, meals: state.plan.map(m => ({ rid: m.rid, type: m.type, done: false })) };
+  state.cooking = { date: today(), start: groceriesDay, meals: state.plan.map(m => Object.assign({ rid: m.rid, type: m.type, done: false }, m.people ? { people: m.people } : {})) };
   state.plan = []; state.restockAsked = ''; state.listAdj = null;
   save(); tab = 'cook'; render();
-  toast('Order recorded and added to your pantry' + (assumed ? '. Last week’s ' + assumed + ' unmarked meals counted as cooked.' : '.'));
+  toast('Order recorded and added to your pantry' + (assumed ? '. Last week’s ' + assumed + ' unmarked meals counted as made.' : '.'));
 }
 
 // Every Save-On product linked to this ingredient, cheapest per unit first.
@@ -3538,7 +3544,7 @@ function openWrap(after) {
     const r = RMAP[m.rid], v = pick.get(m);
     const chip = (k, l) => h('button', { class: 'chip' + (v === k ? ' on' : ''), 'aria-pressed': v === k ? 'true' : 'false', onclick: () => { pick.set(m, k); draw(); } }, l);
     return h('div', { class: 'card' },
-      h('div', { class: 'row' }, recipeArt(r, 'thumb'), h('div', { class: 'grow' }, h('b', {}, r.name), h('div', { class: 'row wrap seg' }, chip('cooked', '✓ Cooked'), chip('skipped', 'Skipped')))),
+      h('div', { class: 'row' }, recipeArt(r, 'thumb'), h('div', { class: 'grow' }, h('b', {}, r.name), h('div', { class: 'row wrap seg' }, chip('cooked', '✓ Made'), chip('skipped', 'Skipped')))),
       v === 'skipped' ? h('label', { class: 'row check' },
         h('input', { type: 'checkbox', checked: carry.get(m), onchange: e => carry.set(m, e.target.checked) }),
         h('span', {}, 'Make it next week instead. It uses the food you already have, so only missing or expired items are ordered.')) : null);
@@ -3557,14 +3563,14 @@ function openWrap(after) {
     if (after) after();
   };
   // Skipping the review counts every meal as cooked, so their food comes out of the pantry.
-  const later = () => { for (const m of meals) cookMeal(m); state.wrapAsked = planSig(); save(); closeSheet(); render(); toast('All counted as cooked. Pantry updated.'); if (after) after(); };
+  const later = () => { for (const m of meals) cookMeal(m); state.wrapAsked = planSig(); save(); closeSheet(); render(); toast('All counted as made. Pantry updated.'); if (after) after(); };
   const actions = () => h('div', { style: 'margin:12px 0' },
     h('div', { class: 'row' }, h('button', { class: 'btn accent', onclick: confirm }, 'Confirm'), h('button', { class: 'btn secondary', onclick: later }, 'Skip')),
-    h('p', { class: 'quiet', style: 'margin-top:6px' }, 'Skip counts every meal as cooked, so their ingredients come out of your pantry and none carry over.'));
+    h('p', { class: 'quiet', style: 'margin-top:6px' }, 'Skip counts every meal as made, so their ingredients come out of your pantry and none carry over.'));
   openSheet(h('h2', {}, 'How did last week go?'),
-    h('p', { class: 'quiet' }, meals.length + ' meal' + (meals.length > 1 ? 's' : '') + ' from your last order weren’t marked. Cooked meals come out of your pantry; skipped meals leave their food in it.'),
+    h('p', { class: 'quiet' }, meals.length + ' meal' + (meals.length > 1 ? 's' : '') + ' from your last order weren’t marked. Made meals come out of your pantry; skipped meals leave their food in it.'),
     actions(),
-    h('div', { class: 'row' }, h('button', { class: 'btn small secondary', onclick: () => setAll('cooked') }, 'All cooked'), h('button', { class: 'btn small secondary', onclick: () => setAll('skipped') }, 'All skipped')),
+    h('div', { class: 'row' }, h('button', { class: 'btn small secondary', onclick: () => setAll('cooked') }, 'All made'), h('button', { class: 'btn small secondary', onclick: () => setAll('skipped') }, 'All skipped')),
     body,
     actions());
 }
@@ -4079,13 +4085,13 @@ window.addEventListener('popstate', () => {
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && document.getElementById('sheet')) closeSheet(); });
 
 function openCook(m) {
-  const r = RMAP[m.rid], f = factor(r.type);
+  const r = RMAP[m.rid], f = mealFactor(m);
   const rating = state.ratings[r.id] || 0;
   const rate = v => { state.ratings[r.id] = rating === v ? 0 : v; save(); openCook(m); render(); };
   openSheet(
     recipeArt(r, 'hero'),
     h('h2', {}, r.name),
-    h('p', { class: 'quiet' }, r.time + ' minutes · serves ' + state.household.people[r.type]),
+    h('p', { class: 'quiet' }, r.time + ' minutes · serves ' + peopleOf(m)),
     h('h3', {}, 'Ingredients'),
     h('ul', {}, ...r.ing.map(([pid, q]) => { const p = PMAP[pid]; return h('li', {}, fmtQty(q * f, p.unit) + (p.unit === 'each' ? ' × ' : ' ') + p.name.replace(/\s*[,(].*$/, '')); })),
     h('p', { class: 'quiet' }, 'Plus salt, pepper and basic spices.'),
@@ -4154,12 +4160,29 @@ function openPicker() {
     body.replaceChildren(...[
       h('div', { class: 'row wrap' }, ...TYPES.map(([t, l]) => h('button', { class: 'chip' + (type === t ? ' on' : ''), onclick: () => { type = t; shown = 30; draw(); } }, l))),
       h('p', { class: 'quiet' }, all.length + ' recipes fit your settings' + (q ? ' and search' : '') + '. Best value first.'),
-      ...all.slice(0, shown).map(({ r, sc }) => altCard(r, sc, () => {
-        state.plan.push({ rid: r.id, type, locked: true, id: Math.random().toString(36).slice(2) });
-        save(); closeSheet(); render(); toast('Added');
-      })),
+      ...all.slice(0, shown).map(({ r, sc }) => altCard(r, sc, () => askPeople(r))),
       all.length > shown ? h('button', { class: 'btn secondary', onclick: () => { shown += 30; draw(); } }, 'Show more') : null,
       blocked ? h('p', { class: 'quiet' }, blocked + ' recipes hidden by your allergy, diet or time settings.') : null].filter(Boolean));
+  };
+  // After picking a recipe: how many people is it for? Starts at the household's number for that meal.
+  const askPeople = r => {
+    let n = state.household.people[type];
+    const num = h('span', { class: 'people-n' }, String(n));
+    const set = d => { n = Math.max(1, Math.min(20, n + d)); num.textContent = String(n); };
+    search.style.display = 'none';
+    body.replaceChildren(
+      h('div', { class: 'card' },
+        h('div', { class: 'row' }, recipeArt(r, 'thumb'), h('div', { class: 'grow' }, h('b', {}, r.name), h('div', { class: 'quiet' }, r.time + ' min'))),
+        h('p', { style: 'margin:14px 0 6px' }, h('b', {}, 'How many people is this meal for?')),
+        h('div', { class: 'counter' }, h('button', { onclick: () => set(-1) }, '−'), num, h('button', { onclick: () => set(1) }, '+')),
+        h('p', { class: 'quiet' }, 'Your household usually has ' + state.household.people[type] + ' at ' + type + '. Change it for guests or leftovers.')),
+      h('div', { class: 'row', style: 'margin-top:12px' },
+        h('button', { class: 'btn', onclick: () => {
+          const m = { rid: r.id, type, locked: true, id: Math.random().toString(36).slice(2) };
+          if (n !== state.household.people[type]) m.people = n;
+          state.plan.push(m); save(); closeSheet(); render(); toast('Added for ' + n + (n === 1 ? ' person' : ' people'));
+        } }, 'Add to plan'),
+        h('button', { class: 'btn secondary', onclick: () => { search.style.display = ''; draw(); } }, 'Back')));
   };
   draw();
   openSheet(h('h2', {}, 'Add a meal'), search, body);
@@ -4337,7 +4360,7 @@ function renderCook(main) {
           h('h3', { onclick: () => openSteps(m) }, r.name),
           h('div', {}, h('span', { class: 'tag' }, r.time + ' min'), h('span', { class: 'tag' }, r.steps.length + ' steps'),
             !m.done && shortestShelf(r) <= 4 ? h('span', { class: 'tag warn' }, 'Use first') : null,
-            m.done ? h('span', { class: 'tag sale' }, 'Cooked ✓') : null,
+            m.done ? h('span', { class: 'tag sale' }, 'Made ✓') : null,
             m.skipped ? h('span', { class: 'tag' }, 'Skipped: food stays in your pantry') : null)),
         h('div', { class: 'col' },
           h('button', { class: 'btn small' + (m.done ? ' secondary' : ''), onclick: () => openSteps(m) }, m.done ? 'View' : 'Start'),
@@ -4346,18 +4369,18 @@ function renderCook(main) {
               m.carried ? h('span', { class: 'quiet' }, 'In next week’s plan') : h('button', { class: 'linkish', onclick: () => { carryMeal(m); save(); render(); toast('Added to next week. It uses the food you already have.'); } }, 'Add to next week'),
               h('button', { class: 'linkish', onclick: () => { uncarry(m); m.skipped = false; save(); render(); } }, 'Undo skip'))
             : h('div', { class: 'row' },
-              h('button', { class: 'linkish', title: 'Cooked it without the steps', onclick: () => { cookMeal(m); save(); render(); toast('Marked cooked. Pantry updated.'); } }, 'Cooked'),
+              h('button', { class: 'linkish', title: 'Made it without the steps', onclick: () => { cookMeal(m); save(); render(); toast('Marked made. Pantry updated.'); } }, 'Made'),
               h('button', { class: 'linkish', title: 'Not making it: its food stays free for next week', onclick: () => { m.skipped = true; save(); render(); toast('Skipped. Its ingredients can go into next week’s plan.'); } }, 'Skip')))));
     }
   }
 }
 function shortestShelf(r) { return Math.min(...r.ing.map(([pid]) => PMAP[pid].shelf)); }
 function openSteps(m, i = -1) {
-  const r = RMAP[m.rid], f = factor(r.type), n = r.steps.length;
+  const r = RMAP[m.rid], f = mealFactor(m), n = r.steps.length;
   const ingList = h('ul', {}, ...r.ing.map(([pid, q]) => { const p = PMAP[pid]; return h('li', {}, fmtQty(q * f, p.unit) + (p.unit === 'each' ? ' × ' : ' ') + p.name.replace(/^[^-]+ - /, '').replace(/\s*[,(].*$/, '')); }));
   if (i < 0) {
     openSheet(recipeArt(r, 'hero'), h('h2', {}, r.name),
-      h('p', { class: 'quiet' }, r.time + ' minutes · serves ' + state.household.people[r.type] + ' · ' + n + ' steps'),
+      h('p', { class: 'quiet' }, r.time + ' minutes · serves ' + peopleOf(m) + ' · ' + n + ' steps'),
       h('h3', {}, 'Get these out'), ingList, h('p', { class: 'quiet' }, 'Plus salt, pepper and basic spices.'),
       h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => openSteps(m, 0) }, 'Start cooking'), h('button', { class: 'btn secondary', onclick: closeSheet }, 'Close')));
     return;
