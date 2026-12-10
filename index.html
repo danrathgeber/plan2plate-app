@@ -523,6 +523,7 @@ nav.tabs button span { white-space: nowrap; }
 .pf-status.ok { color: var(--brand-dark, #178A42); font-weight: 700; }
 .pf-status.bad { color: #A1301E; font-weight: 600; }
 .pf-signout { margin-top: 14px; padding-top: 12px; border-top: 1px solid rgba(23,36,28,.08); }
+.slot-fee { font-weight: 700; opacity: .85; }
 
 </style>
 </head>
@@ -3510,9 +3511,21 @@ const WINDOWS = Array.from({ length: 12 }, (_, i) => { const a = 8 + i; return [
 const MIN_ORDER = 40; // Save-On-Foods online minimum, before fees and taxes
 const isWeekend = iso => { const d = new Date(iso + 'T12:00:00').getDay(); return d === 0 || d === 6; };
 // Pickup: $1.95 weekdays, $2.95 weekends, plus GST. Delivery fees vary by timeslot (shown at Save-On checkout).
+// Save-On delivery fees by timeslot (weekday / weekend, keyed like WINDOWS: h8 = 8–9 am). Save-On doesn't publish
+// them; fill these in from its timeslot picker. Until a slot has a fee, the app shows the usual range as an estimate.
+const DELIVERY_FEES = { weekday: {}, weekend: {} };
+const DELIVERY_RANGE = [4.95, 9.95];
+function deliveryFee(date, win) {
+  const t = DELIVERY_FEES[date && isWeekend(date) ? 'weekend' : 'weekday'];
+  return t && win && t[win] != null ? t[win] : null;
+}
 function fulfilFee() {
   const o = state.order;
-  if (o.method === 'delivery') return { amount: null, label: 'Delivery fee depends on the timeslot. We find the exact fee when we book your slot and show it to you before you pay' };
+  if (o.method === 'delivery') {
+    const exact = deliveryFee(o.date, o.window);
+    if (exact != null) return { amount: exact, label: 'Delivery fee ' + money(exact) + ' + GST for this timeslot' };
+    return { amount: null, estimate: DELIVERY_RANGE, label: 'Delivery fee about ' + money(DELIVERY_RANGE[0]) + '–' + money(DELIVERY_RANGE[1]) + ' + GST, depending on the timeslot (estimate). You see the exact fee before you pay' };
+  }
   const amt = o.date && isWeekend(o.date) ? 2.95 : 1.95;
   return { amount: amt, label: 'Pickup fee ' + money(amt) + ' + GST' + (o.date ? '' : ' ($2.95 on weekends)') };
 }
@@ -3710,7 +3723,7 @@ function orderSection() {
     h('h3', {}, 'Timeslot'),
     ...['Morning', 'Afternoon', 'Evening'].map(part => h('div', { class: 'slot-group' }, h('div', { class: 'slot-label' }, part),
       h('div', { class: 'row wrap slots' }, ...WINDOWS.filter(w => w[2] === part).map(([k, l]) =>
-        h('button', { class: 'chip slot' + (o.window === k ? ' on' : ''), 'aria-pressed': o.window === k ? 'true' : 'false', onclick: () => { o.window = k; save(); render(); } }, l))))),
+        h('button', { class: 'chip slot' + (o.window === k ? ' on' : ''), 'aria-pressed': o.window === k ? 'true' : 'false', onclick: () => { o.window = k; save(); render(); } }, l, o.method === 'delivery' && deliveryFee(o.date, k) != null ? h('span', { class: 'slot-fee' }, ' · ' + money(deliveryFee(o.date, k))) : null))))),
     h('p', { class: 'quiet' }, 'Save-On shows which slots are open at checkout. We book this one, or check with you if it’s full.'),
     h('p', { class: 'quiet fee-line' }, fulfilFee().label + '.'),
     h('h3', {}, 'Substitutions'),
