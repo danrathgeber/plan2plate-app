@@ -6,8 +6,8 @@
  "scope": "/",
  "display": "standalone",
  "orientation": "portrait",
- "background_color": "#F5F8F5",
- "theme_color": "#27BD5C",
+ "background_color": "#FFFFFF",
+ "theme_color": "#FFFFFF",
  "description": "Weekly meal plans built around your pantry and this week's sales, with the grocery list ready to order.",
  "icons": [
   {
