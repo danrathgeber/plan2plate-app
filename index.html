@@ -586,6 +586,12 @@ nav.tabs button span { white-space: nowrap; }
 .subs-card summary { cursor: pointer; list-style: none; }
 .subs-card summary::-webkit-details-marker { display: none; }
 .subs-card[open] summary { margin-bottom: 6px; }
+.orders-card { border: 1.5px solid #BFE6CC; }
+.order-row b { display: block; }
+.order-row .quiet { white-space: normal; overflow-wrap: anywhere; }
+.order-row { padding: 14px 16px !important; box-sizing: border-box; background: #fff; border-radius: 16px; margin: 0 0 10px; }
+.order-row-total { flex-shrink: 0; }
+.od-test { margin-top: 8px; font-size: 13.5px; color: #5B6B62; }
 
 </style>
 </head>
@@ -2791,7 +2797,7 @@ function renderProfile(main) {
   const dropSessionCopy = k => { if (session && session[k]) { delete session[k]; writeJSON(SESSION_KEY, session); } };
   const field = (label, input, hint) => h('label', { class: 'pf-field' }, h('span', { class: 'pf-label' }, label), input, hint ? h('span', { class: 'quiet pf-hint' }, hint) : null);
   const inp = (attrs) => h('input', Object.assign({ class: 'pf-input', type: 'text' }, attrs));
-  main.append(h('h2', {}, 'Your profile'));
+  main.append(h('h2', {}, 'Your profile'), pastOrdersCard());
   // Each card saves with its own button, which lights up when something in that card changes.
   const saveRow = (inputs, onSave, label = 'Save') => {
     const msg = h('span', { class: 'pf-status' });
@@ -2879,10 +2885,6 @@ function renderProfile(main) {
         cur.value = nw.value = nw2.value = ''; toast('Password changed');
       } }, 'Change password')));
   }
-  const past = (state.orders || []).slice().reverse();
-  main.append(h('div', { class: 'card pf-card' }, h('h3', {}, '🧾 Past orders'),
-    h('p', { class: 'quiet' }, past.length ? past.length + ' order' + (past.length > 1 ? 's' : '') + '. Last one ' + fmtOrderDate(past[0].createdAt) + ', ' + money(orderTotal(past[0])) + '.' : 'Orders you place show up here with every item and any substitutions.'),
-    past.length ? h('button', { class: 'btn secondary', onclick: () => openPastOrders() }, 'View past orders') : null));
   main.append(
     brandCard(),
     h('h2', {}, 'Prices'),
@@ -4423,9 +4425,71 @@ function storeLink(p) {
 }
 
 // ---------- past orders ----------
+function pastOrdersCard() {
+  const past = (state.orders || []).slice().reverse();
+  const sum = h('p', { class: 'quiet' });
+  const fill = () => {
+    const t = past.length ? orderTotal(past[0]) : null;
+    sum.textContent = past.length
+      ? past.length + ' order' + (past.length > 1 ? 's' : '') + '. Last one ' + fmtOrderDate(past[0].createdAt) + (t != null ? ', ' + money(t) : '') + '.'
+      : 'Orders you place show up here with every item, its cost and any substitutes.';
+  };
+  fill();
+  if (past.some(o => !o.items)) hydrateOrders().then(changed => { if (changed) fill(); });
+  return h('div', { class: 'card pf-card orders-card' }, h('h3', {}, '🧾 Past orders'), sum,
+    past.length ? h('button', { class: 'btn', onclick: () => openPastOrders() }, 'View past orders') : null);
+}
+// Orders saved before item details were kept: fill them in from the order database, or from the order's text.
+async function hydrateOrders() {
+  let changed = false;
+  for (const o of state.orders || []) {
+    if (o.items) continue;
+    if (cloudOn()) {
+      try {
+        const fb = await withTimeout(firebase(), 6000);
+        if (fb && fb.auth.currentUser) {
+          const d = await withTimeout(fb.getDoc(fb.doc(fb.db, 'orders', o.id)), 6000);
+          if (d && d.exists()) { Object.assign(o, orderSummaryRec(d.data()), { sent: true }); changed = true; continue; }
+        }
+      } catch (e) { /* fall back to the text */ }
+    }
+    if (o.text && parseOrderText(o)) changed = true;
+  }
+  if (changed) save();
+  return changed;
+}
+function parseOrderText(o) {
+  const lines = String(o.text).split('\n');
+  const items = [];
+  for (const l of lines) {
+    const m = l.match(/^\d+\.\s+(\d+)\s+×\s+(.*)$/);
+    if (!m) continue;
+    const parts = m[2].split(' · ');
+    const name = parts[0];
+    const priceIdx = parts.findIndex(x => /^\$[\d.,]+/.test(x));
+    const lineTotal = priceIdx >= 0 ? parseFloat(parts[priceIdx].replace(/[$,]/g, '')) : 0;
+    const onSale = priceIdx >= 0 && /\(sale\)/.test(parts[priceIdx]);
+    const source = priceIdx >= 0 && parts[priceIdx + 1] && !/^sub:/.test(parts[priceIdx + 1]) ? parts[priceIdx + 1] : '';
+    const subPart = parts.find(x => /^sub:/.test(x));
+    const sub = subPart ? subPart.replace(/^sub:\s*/, '').replace(/\s*\(SKU [^)]*\)\s*$/, '') : '';
+    const prod0 = PRODUCTS.find(p => p.name === name);
+    items.push({ name, qty: Number(m[1]), lineTotal, onSale, aisle: prod0 ? prod0.aisle : '', source, sub });
+  }
+  if (!items.length) return false;
+  const when = (lines.find(l => l.startsWith('When: ')) || '').slice(6);
+  const g = (lines.find(l => l.startsWith('Groceries: ')) || '');
+  const groceries = items.reduce((t, i) => t + i.lineTotal, 0);
+  const feeNote = g.split(' · ')[1] || '';
+  const fee = parseFloat((feeNote.match(/\$([\d.]+)/) || [])[1] || '0');
+  o.items = items;
+  o.fulfilment = { method: /^Delivery/.test(when) ? 'delivery' : /^Pickup/.test(when) ? 'pickup' : '', summary: when, feeNote };
+  o.totals = { groceries: Math.round(groceries * 100) / 100, fee, estimatedTotal: Math.round((groceries + fee * 1.05) * 100) / 100, itemCount: items.length };
+  return true;
+}
 const fmtOrderDate = iso => iso ? new Date(iso).toLocaleDateString('en-CA', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }) : '';
 const orderTotal = o => o.totals ? (o.totals.estimatedTotal != null ? o.totals.estimatedTotal : o.totals.groceries) : null;
 function openPastOrders() {
+  if ((state.orders || []).some(o => !o.items)) hydrateOrders().then(changed => { if (changed && document.getElementById('sheet')) openPastOrders(); });
   const list = (state.orders || []).slice().reverse();
   openSheet(h('h2', {}, 'Past orders'),
     h('p', { class: 'quiet' }, 'Tap an order to see everything in it.'),
@@ -4435,7 +4499,8 @@ function openPastOrders() {
       h('div', { class: 'order-row-total' }, orderTotal(o) != null ? money(orderTotal(o)) : '', h('span', { class: 'chev' }, '›')))));
 }
 function openPastOrder(o) {
-  const status = h('div', {});
+  if (!o.items) { hydrateOrders().then(() => { if (o.items) openPastOrder(o); }); }
+  const status = h('div', { class: 'od-test' }, 'Test order: this is what would have been ordered. Nothing was bought.');
   const f = o.fulfilment || {}, t = o.totals || {};
   const items = o.items || [];
   const subs = items.filter(i => i.sub);
@@ -4451,12 +4516,12 @@ function openPastOrder(o) {
       t.estimatedTotal != null ? h('div', { class: 'od-line total' }, h('span', {}, 'Estimated total'), h('b', {}, money(t.estimatedTotal))) : null,
       t.saved ? h('div', { class: 'od-line' }, h('span', {}, 'Saved vs regular prices'), h('b', { class: 'good' }, money(t.saved))) : null,
       status),
-    subs.length ? h('details', { class: 'card subs-card' },
-      h('summary', {}, h('b', {}, '🔁 Substitutes ready for ' + subs.length + ' item' + (subs.length > 1 ? 's' : '')), h('span', { class: 'quiet' }, ' · tap to see')),
+    subs.length ? h('details', { class: 'card subs-card', open: true },
+      h('summary', {}, h('b', {}, '🔁 Substitutes ready for ' + subs.length + ' item' + (subs.length > 1 ? 's' : '')), h('span', { class: 'quiet' }, ' · tap to hide')),
       h('p', { class: 'quiet' }, 'If one of these is out of stock, the shopper swaps in the product shown. Each was picked to fit your allergies and food preferences. Swaps that were actually made show at the top of this order once it’s filled.'),
       ...subs.map(i => h('div', { class: 'sub-row' }, h('div', {}, h('b', {}, i.name)), h('div', { class: 'sub-arrow' }, '→ ' + i.sub)))) : null,
     o.meals && o.meals.length ? h('details', { class: 'card' }, h('summary', {}, h('b', {}, o.meals.length + ' meals planned')), h('ul', { class: 'od-meals' }, ...o.meals.map(m => h('li', {}, m)))) : null,
-    items.length ? h('h3', {}, 'Items (' + items.length + ')') : h('p', { class: 'quiet' }, 'This order was placed before item details were saved.'),
+    items.length ? h('h3', {}, 'Items (' + items.length + ')') : h('p', { class: 'quiet' }, 'Loading the items in this order…'),
     ...Object.keys(byAisle).sort().map(a => h('div', { class: 'card od-aisle' }, h('div', { class: 'od-aisle-name' }, a),
       ...byAisle[a].map(i => h('div', { class: 'od-item' },
         h('span', { class: 'od-qty' }, i.qty + ' ×'),
