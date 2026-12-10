@@ -4426,6 +4426,28 @@ function storeLink(p) {
 }
 
 // ---------- past orders ----------
+// Swaps recorded when the Save-On cart was filled, e.g. "Substitutions: oat milk for almond milk; ...".
+function parseSwaps(note) {
+  const m = String(note || '').match(/Substitutions?:\s*([^.]*)/i);
+  return m && !/^\s*(none|0)\b/i.test(m[1]) ? m[1].split(/;\s*/).map(x => x.trim()).filter(Boolean) : [];
+}
+// Check the order database for swaps on past orders, and remember them on the order.
+async function refreshSwaps() {
+  if (!cloudOn()) return false;
+  const fb = await withTimeout(firebase(), 6000); if (!fb || !fb.auth.currentUser) return false;
+  let changed = false;
+  for (const o of state.orders || []) {
+    if (o.swapsChecked && o.swapsChecked === o.statusSeen) continue;
+    try {
+      const d = await withTimeout(fb.getDoc(fb.doc(fb.db, 'orders', o.id)), 6000);
+      if (!d || !d.exists()) continue;
+      const r = d.data(), sw = parseSwaps(r.statusNote);
+      if (JSON.stringify(sw) !== JSON.stringify(o.swaps || []) || r.status !== o.status) { o.swaps = sw; o.status = r.status; changed = true; }
+    } catch (e) { /* offline */ }
+  }
+  if (changed) save();
+  return changed;
+}
 function pastOrdersCard() {
   const past = (state.orders || []).slice().reverse();
   const sum = h('p', { class: 'quiet' });
@@ -4489,13 +4511,14 @@ function parseOrderText(o) {
 }
 const fmtOrderDate = iso => iso ? new Date(iso).toLocaleDateString('en-CA', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }) : '';
 const orderTotal = o => o.totals ? (o.totals.estimatedTotal != null ? o.totals.estimatedTotal : o.totals.groceries) : null;
-function openPastOrders() {
-  if ((state.orders || []).some(o => !o.items)) hydrateOrders().then(changed => { if (changed && document.getElementById('sheet')) openPastOrders(); });
+function openPastOrders(refreshed) {
+  if ((state.orders || []).some(o => !o.items)) hydrateOrders().then(changed => { if (changed && document.getElementById('sheet')) openPastOrders(refreshed); });
+  if (!refreshed) refreshSwaps().then(changed => { if (changed && document.getElementById('sheet')) openPastOrders(true); });
   const list = (state.orders || []).slice().reverse();
   openSheet(h('h2', {}, 'Past orders'),
-    h('p', { class: 'quiet' }, 'Tap an order to see everything in it.'),
+    h('p', { class: 'quiet' }, 'Tap an order to see everything in it. Got something you didn’t expect? Orders with substitutions are marked 🔁, and the swapped items are highlighted inside.'),
     ...list.map(o => h('button', { class: 'card order-row', onclick: () => openPastOrder(o) },
-      h('div', { class: 'grow' }, h('b', {}, fmtOrderDate(o.createdAt)),
+      h('div', { class: 'grow' }, h('b', {}, fmtOrderDate(o.createdAt)), o.swaps && o.swaps.length ? h('span', { class: 'tag sub' }, '🔁 ' + o.swaps.length + ' substitution' + (o.swaps.length > 1 ? 's' : '')) : null,
         h('div', { class: 'quiet' }, (o.fulfilment ? (o.fulfilment.method === 'delivery' ? 'Delivery' : o.fulfilment.method === 'pickup' ? 'Pickup' : 'In store') + ' · ' : '') + (o.totals ? o.totals.itemCount + ' items · ' : '') + o.id)),
       h('div', { class: 'order-row-total' }, orderTotal(o) != null ? money(orderTotal(o)) : '', h('span', { class: 'chev' }, '›')))));
 }
@@ -4536,8 +4559,8 @@ function openPastOrder(o) {
       const label = { new: 'Test order placed (not being filled yet)', filling: 'Being added to a Save-On cart', 'cart-ready': 'In the Save-On cart, waiting for payment', 'needs-attention': 'Needs attention', placed: 'Placed with Save-On-Foods' }[r.status] || r.status;
       status.replaceChildren(h('div', { class: 'od-line' }, h('span', {}, 'Status'), h('b', {}, label)));
       // Substitutions actually made when the Save-On cart was filled, e.g. "Substitutions: oat milk for almond milk; ..."
-      const m = String(r.statusNote || '').match(/Substitutions?:\s*([^.]*)/i);
-      const swaps = m && !/^\s*(none|0)\b/i.test(m[1]) ? m[1].split(/;\s*/).map(x => x.trim()).filter(Boolean) : [];
+      const swaps = parseSwaps(r.statusNote);
+      if (JSON.stringify(swaps) !== JSON.stringify(o.swaps || [])) { o.swaps = swaps; save(); }
       if (swaps.length) {
         madeSubs.replaceChildren(h('div', { class: 'card subs-card' }, h('h3', {}, '🔁 ' + swaps.length + ' item' + (swaps.length > 1 ? 's were' : ' was') + ' substituted'),
           h('p', { class: 'quiet' }, 'These were out of stock, so the shopper swapped in a similar product that fits your allergies and preferences.'),
