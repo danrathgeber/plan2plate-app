@@ -2308,7 +2308,7 @@ function computeList() {
     const fromPantry = Math.min(need, pantry[pid] || 0);
     const toBuy = Math.max(0, need - fromPantry);
     const planPacks = toBuy > 1e-6 ? Math.ceil(toBuy / p.size - 1e-9) : 0;
-    // The shopper's own changes on the List tab: a different number of packs, or unticked.
+    // The shopper's own changes on the Cart tab: a different number of packs, or unticked.
     const adj = listAdj()[pid];
     const off = !!(adj && adj.off);
     const packs = off ? 0 : adj && adj.packs != null ? adj.packs : planPacks;
@@ -2435,7 +2435,7 @@ function render() {
   if (tab === 'setup') renderSetup(main);
   if (tab === 'profile') renderProfile(main);
   const tabs = h('nav', { class: 'tabs' },
-    ...[['plan', 'Plan'], ['pantry', 'Pantry'], ['list', 'List'], ['cook', 'Cook'], ['savings', 'Savings'], ['setup', 'Setup'], ['profile', 'Profile']]
+    ...[['plan', 'Plan'], ['pantry', 'Pantry'], ['list', 'Cart'], ['cook', 'Cook'], ['savings', 'Savings'], ['setup', 'Setup'], ['profile', 'Profile']]
       .map(([id, label]) => h('button', { class: tab === id ? 'on' : '', 'aria-current': tab === id ? 'page' : null, onclick: () => { tab = id; render(); } }, svg(ICONS[id]), h('span', {}, label))));
   const r = root();
   const keepY = tab === lastTab ? window.scrollY : 0; // same tab: stay where you are; new tab: start at the top
@@ -2850,7 +2850,7 @@ function renderPantry(main) {
     h('h2', {}, 'What you have'),
     h('p', { class: 'quiet' }, 'Add what you have once. After that, everything you order through P2P is added for you, and each recipe takes out what it uses when you cook it.'),
     h('div', { class: 'row wrap grocery-note-row' }, groceryButton(),
-      h('p', { class: 'grocery-note' }, 'Your grocery list holds anything you mark empty, staples that run out while cooking, and anything you add to it. They’re added to your next order automatically; untick any you don’t need on the List tab.')));
+      h('p', { class: 'grocery-note' }, 'Your grocery list holds anything you mark empty, staples that run out while cooking, and anything you add to it. They’re added to your next order automatically; untick any you don’t need on the Cart tab.')));
   if (!has) { main.append(...adders, h('p', { class: 'muted' }, 'Nothing in your pantry yet.')); return; }
   const totals = pantryTotals(), reserved = reservedTotals();
   const old = {}; for (const i of state.pantry) if (expired(i)) old[i.pid] = true;
@@ -3045,12 +3045,12 @@ async function onScanFiles(ev) {
 }
 
 function renderList(main) {
-  if (!state.plan.length) { main.append(h('h2', {}, 'Shopping list'), h('p', { class: 'muted' }, 'Build a plan first.')); return; }
+  if (!state.plan.length) { main.append(h('h2', {}, 'Your cart'), h('p', { class: 'muted' }, 'Build a plan first.')); return; }
   const L = computeList();
   const buy = L.rows.filter(r => r.packs > 0);
   const ex = extrasTotal();
   const SHORT = shortfalls(L), SHORT_SET = new Map(SHORT.map(x => [x.r.p.id, x.short]));
-  main.append(h('h2', {}, 'Shopping list'),
+  main.append(h('h2', {}, 'Your cart'),
     h('div', { class: 'stats' },
       h('div', { class: 'card' }, h('div', { class: 'stat' }, money(L.cost + ex)), h('div', { class: 'label' }, 'This order')),
       h('div', { class: 'card' }, h('div', { class: 'stat' }, money(L.saved)), h('div', { class: 'label' }, 'Saved')),
@@ -3134,7 +3134,7 @@ function shortfalls(L) {
   }
   return out;
 }
-// Scroll to an item's row on the List tab and flash it.
+// Scroll to an item's row on the Cart tab and flash it.
 function jumpToRow(pid) {
   if (document.getElementById('sheet')) closeSheet();
   if (tab !== 'list') { tab = 'list'; render(); }
@@ -3729,7 +3729,7 @@ function openStoreList() {
         const missing = items.filter(i => !ticks[i.key]).length;
         const finish = () => { closeSheet(); state.storeTicks = {}; markOrdered(L); toast('Groceries added to your pantry'); };
         if (!missing) { finish(); return; }
-        openSheet(h('h2', {}, 'Some items aren’t ticked'), h('p', { class: 'quiet' }, missing + (missing === 1 ? ' item isn’t' : ' items aren’t') + ' ticked. Finish anyway? Everything on the list is added to your pantry, so untick or remove anything you didn’t buy on the List tab first.'),
+        openSheet(h('h2', {}, 'Some items aren’t ticked'), h('p', { class: 'quiet' }, missing + (missing === 1 ? ' item isn’t' : ' items aren’t') + ' ticked. Finish anyway? Everything on the list is added to your pantry, so untick or remove anything you didn’t buy on the Cart tab first.'),
           h('div', { class: 'row wrap' }, h('button', { class: 'btn', onclick: finish }, 'Finish anyway'), h('button', { class: 'btn secondary', onclick: () => openStoreList() }, 'Back to my list')));
       } }, 'I’m done shopping')));
 }
@@ -3878,7 +3878,7 @@ function renderSavings(main) {
         shelfRows.length ? h('details', { class: 'split-items' }, h('summary', {}, 'Shelf-stable food used (' + shelfRows.length + ', not counted)'),
           ...shelfRows.map(r => h('div', { class: 'split-item' }, h('span', { class: 'grow' }, nameOfPid(r.p.id), h('span', { class: 'quiet' }, ' · ' + fmtQty(r.fromPantry, r.p.unit))), h('span', { class: 'num quiet' }, money(r.pantrySave))))) : null)));
   }
-  if (!H.length) { main.append(h('p', { class: 'muted' }, 'Place your first order from the List tab to start the tally.')); return; }
+  if (!H.length) { main.append(h('p', { class: 'muted' }, 'Place your first order from the Cart tab to start the tally.')); return; }
   main.append(split('All orders', sale, fresh, shelf,
     h('p', { class: 'quiet', style: 'margin:8px 0 0' }, 'Spent ' + money(spent) + ' across ' + H.length + (H.length === 1 ? ' order' : ' orders') + '. Savings compare each order with buying the same meals at regular prices without using the fresh food you had.')));
   main.append(h('h2', {}, 'Order history'));
@@ -3936,7 +3936,7 @@ function renderSetup(main) {
       h('p', { class: 'quiet' }, (hh.brands || 'store') === 'store'
         ? 'Western Family, Only Goodness and other Save-On brands where they’re sold. Usually the lowest price.'
         : 'Brands like Kraft, Dairyland, Catelli and Heinz where they’re sold. Usually costs more.') ,
-      h('p', { class: 'quiet' }, 'Fresh fruit and vegetables aren’t affected. You can still pick a specific product with “Other brands” on the List tab.'),
+      h('p', { class: 'quiet' }, 'Fresh fruit and vegetables aren’t affected. You can still pick a specific product with “Other brands” on the Cart tab.'),
       h('p', { class: 'quiet' }, 'Your weekly cost comes from these two settings plus how many meals you plan and how many people eat each one.')),
     h('button', { class: 'btn', onclick: () => { state.setupDone = true; buildPlan(); save(); tab = 'plan'; render(); } }, state.setupDone ? 'Save and rebuild plan' : 'Save and build my first plan'),
     brandCard(),
@@ -4255,7 +4255,7 @@ function renderCook(main) {
   main.append(h('h2', {}, 'Cook this week'), lastOrderCard());
   const c = state.cooking;
   if (!c || !c.meals.length) {
-    main.append(h('p', { class: 'muted' }, 'Once you place an order from the List tab, your meals show up here with step-by-step instructions.'));
+    main.append(h('p', { class: 'muted' }, 'Once you place an order from the Cart tab, your meals show up here with step-by-step instructions.'));
     return;
   }
   const left = c.meals.filter(m => !m.done && !m.skipped).length;
