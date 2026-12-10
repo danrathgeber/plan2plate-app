@@ -3355,8 +3355,9 @@ function buildOrder(L) {
   for (const r of L.rows) if (r.packs > 0) items.push(line(r.p.name, r.p.sku, r.packs, r.p.price, r.p.sale, 'meals', { aisle: r.p.aisle, neededFor: state.plan.map(m => RMAP[m.rid]).filter(rc => rc && rc.ing.some(([pid]) => pid === r.p.id)).map(rc => rc.name), allowSubstitutes: true, preferredSubstitute: r.p.sku ? substituteFor(r.p.sku, r.p.name, r.p.id) : null }));
   for (const e of orderExtras()) items.push(line(e.name, e.sku, e.qty, e.price, e.sale, e.reason ? 'grocery list' : 'added item', { allowSubstitutes: true, preferredSubstitute: substituteFor(e.sku, e.name, e.pid) }));
   const total = items.reduce((t, x) => t + x.lineTotal, 0);
-  const fee = fulfilFee();
-  const fulfilment = { method: o.method, date: o.date, timeslot: w ? w[1] : '', store: STORE_ADDR, summary: orderSummary(), fee: fee.amount, feeNote: fee.label };
+  const inStore = o.method === 'store';
+  const fee = inStore ? { amount: 0, label: 'No fee (shopped in store)' } : fulfilFee();
+  const fulfilment = { method: o.method, date: inStore ? localISO(new Date()) : o.date, timeslot: inStore ? '' : w ? w[1] : '', store: STORE_ADDR, summary: orderSummary(), fee: fee.amount, feeNote: fee.label };
   if (o.method === 'delivery') fulfilment.address = Object.assign({}, o.address, { phone: fmtPhone(o.address.phone) });
   const rec = {
     id, status: 'new', createdAt: new Date().toISOString(),
@@ -3381,6 +3382,8 @@ function buildOrder(L) {
       'Stop at checkout and show the user the cart and total. Only the user confirms and pays.',
     ],
   };
+  // Shopped in store: the groceries are already bought, so there's nothing to fill.
+  if (inStore) { rec.status = 'shopped'; rec.instructions = ['Shopped in store by the customer. Nothing to order or fill.']; }
   rec.orderBody = orderText(rec);
   return rec;
 }
@@ -3407,6 +3410,7 @@ async function sendOrder(rec) {
         const data = JSON.parse(JSON.stringify(rec)); // drop anything Firestore can't store
         await withTimeout(f.setDoc(f.doc(f.db, 'orders', rec.id), Object.assign(data, { uid: f.auth.currentUser.uid, email: f.auth.currentUser.email || '', status: 'new', submittedAt: f.serverTimestamp() })), 10000)
           .then(r => { if (r === null) throw new Error('timeout'); });
+        if (rec.status && rec.status !== 'new') await withTimeout(f.updateDoc(f.doc(f.db, 'orders', rec.id), { status: rec.status, statusAt: new Date().toISOString(), statusNote: 'Shopped in store' }), 10000).catch(() => {});
         ok = true;
       }
     } catch (e) { console.warn('Order not saved to Firebase', e); }
@@ -3427,6 +3431,13 @@ function placeOrder(L) {
   });
 }
 function openOrderSent(rec, ok) {
+  if (rec.fulfilment.method === 'store') { openCenter(h('div', { class: 'placed' },
+    h('div', { class: 'placed-check' + (ok ? '' : ' no') }, ok ? '✓' : '!'),
+    h('h2', {}, ok ? 'Shopping trip saved' : 'Shopping trip not sent'),
+    h('p', {}, ok ? 'Trip ' + rec.id + ' is saved with your other orders: ' + money(rec.totals.groceries) + ' for ' + rec.totals.itemCount + ' items, ' + money(rec.totals.saved) + ' saved.'
+      : cloudOn() ? 'The trip couldn’t be saved online just now (check your connection), but it’s kept on this device.' : 'You’re testing without an account, so the trip is kept on this device only.'),
+    h('p', { class: 'quiet' }, 'Your groceries were added to your pantry and this week’s meals are on the Cook tab. You can see this trip any time under Profile → Past orders.'),
+    h('button', { class: 'btn', onclick: () => closeSheet() }, 'Done'))); return; }
   openCenter(h('div', { class: 'placed' },
     h('div', { class: 'placed-check' + (ok ? '' : ' no') }, ok ? '✓' : '!'),
     h('h2', {}, ok ? 'Test order placed' : 'Test order not sent'),
@@ -3987,10 +3998,10 @@ function openStoreList() {
         allBtn)),
     ...body,
     h('div', { class: 'card store-done' }, h('b', {}, 'Finished shopping?'),
-      h('p', { class: 'quiet' }, 'Everything on this list goes into your pantry, and this week’s meals move to the Cook tab.'),
+      h('p', { class: 'quiet' }, 'It’s saved like an order: under Profile → Past orders, with your savings. Everything on this list goes into your pantry, and this week’s meals move to the Cook tab.'),
       h('button', { class: 'btn accent', onclick: () => {
         const missing = items.filter(i => !ticks[i.key]).length;
-        const finish = () => { closeSheet(); state.storeTicks = {}; markOrdered(L); toast('Groceries added to your pantry'); };
+        const finish = () => { closeSheet(); state.storeTicks = {}; placeOrder(L); }; // saved like any order: Past orders, savings, pantry and Cook
         if (!missing) { finish(); return; }
         openSheet(h('h2', {}, 'Some items aren’t ticked'), h('p', { class: 'quiet' }, missing + (missing === 1 ? ' item isn’t' : ' items aren’t') + ' ticked. Finish anyway? Everything on the list is added to your pantry, so untick or remove anything you didn’t buy on the Cart tab first.'),
           h('div', { class: 'row wrap' }, h('button', { class: 'btn', onclick: finish }, 'Finish anyway'), h('button', { class: 'btn secondary', onclick: () => openStoreList() }, 'Back to my list')));
@@ -4604,8 +4615,8 @@ function openPastOrders(refreshed) {
 }
 function openPastOrder(o) {
   if (!o.items) { hydrateOrders().then(() => { if (o.items) openPastOrder(o); }); }
-  const status = h('div', { class: 'od-test' }, 'Test order: this is what would have been ordered. Nothing was bought.');
   const f = o.fulfilment || {}, t = o.totals || {};
+  const status = h('div', { class: 'od-test' }, f.method === 'store' ? 'Shopped in store: these are the groceries on your list.' : 'Test order: this is what would have been ordered. Nothing was bought.');
   const items = o.items || [];
   const madeSubs = h('div', {});
   const byAisle = {};
@@ -4613,7 +4624,7 @@ function openPastOrder(o) {
   openSheet(h('h2', {}, 'Order ' + o.id),
     h('div', { class: 'card' },
       h('div', { class: 'od-line' }, h('span', {}, 'Placed'), h('b', {}, fmtOrderDate(o.createdAt))),
-      f.summary ? h('div', { class: 'od-line' }, h('span', {}, f.method === 'delivery' ? 'Delivery' : 'Pickup'), h('b', {}, f.summary)) : null,
+      f.summary ? h('div', { class: 'od-line' }, h('span', {}, f.method === 'delivery' ? 'Delivery' : f.method === 'store' ? 'In store' : 'Pickup'), h('b', {}, f.summary)) : null,
       o.store && !(f.summary || '').includes(o.store.split(',')[0]) ? h('div', { class: 'od-line' }, h('span', {}, 'Store'), h('b', {}, o.store)) : null,
       t.groceries != null ? h('div', { class: 'od-line' }, h('span', {}, 'Groceries'), h('b', {}, money(t.groceries))) : null,
       f.feeNote ? h('div', { class: 'od-line' }, h('span', {}, 'Fee'), h('b', {}, f.feeNote)) : null,
