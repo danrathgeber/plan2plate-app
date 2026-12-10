@@ -3556,8 +3556,11 @@ function openWrap(after) {
     toast(n ? n + ' skipped meal' + (n > 1 ? 's' : '') + ' added to this plan. List updated.' : 'Pantry updated');
     if (after) after();
   };
-  const later = () => { state.wrapAsked = planSig(); save(); closeSheet(); render(); if (after) after(); };
-  const actions = () => h('div', { class: 'row', style: 'margin:12px 0' }, h('button', { class: 'btn accent', onclick: confirm }, 'Confirm'), h('button', { class: 'btn secondary', onclick: later }, 'Later'));
+  // Skipping the review counts every meal as cooked, so their food comes out of the pantry.
+  const later = () => { for (const m of meals) cookMeal(m); state.wrapAsked = planSig(); save(); closeSheet(); render(); toast('All counted as cooked. Pantry updated.'); if (after) after(); };
+  const actions = () => h('div', { style: 'margin:12px 0' },
+    h('div', { class: 'row' }, h('button', { class: 'btn accent', onclick: confirm }, 'Confirm'), h('button', { class: 'btn secondary', onclick: later }, 'Skip')),
+    h('p', { class: 'quiet', style: 'margin-top:6px' }, 'Skip counts every meal as cooked, so their ingredients come out of your pantry and none carry over.'));
   openSheet(h('h2', {}, 'How did last week go?'),
     h('p', { class: 'quiet' }, meals.length + ' meal' + (meals.length > 1 ? 's' : '') + ' from your last order weren’t marked. Cooked meals come out of your pantry; skipped meals leave their food in it.'),
     actions(),
