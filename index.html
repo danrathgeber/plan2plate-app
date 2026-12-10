@@ -1741,6 +1741,16 @@ const FIREBASE_VERSION = '13.5.0';
 var session = readJSON(SESSION_KEY, null);
 // With Firebase on, an old device-only login has to sign in again (its data moves to the new account then).
 if (FIREBASE_CONFIG && session && !session.guest && !session.uid) { writeJSON(SESSION_KEY, null); session = null; }
+// Once someone is signed in online, the old device-only accounts are deleted from this browser: their
+// scrambled passwords, names, addresses and phone numbers. (Their data has moved online by then.)
+function wipeLocalAccounts() {
+  try {
+    const accts = readJSON(ACCOUNTS_KEY, {});
+    for (const email of Object.keys(accts)) localStorage.removeItem(BASE_KEY + ':' + email);
+    localStorage.removeItem(ACCOUNTS_KEY);
+  } catch (e) { /* ignore */ }
+}
+if (FIREBASE_CONFIG && session && session.uid) wipeLocalAccounts();
 const STORE_KEY = session && session.uid ? BASE_KEY + ':' + session.uid : session && session.email ? BASE_KEY + ':' + session.email : BASE_KEY;
 let fbPromise = null;
 // Loads Firebase from Google's servers the first time it's needed. Resolves to null if it can't load.
@@ -2479,6 +2489,7 @@ function renderAuth() {
     else { st = initial || structuredClone(DEFAULT_STATE); await f.setDoc(ref, { state: cloudJSON(st), updatedAt: at, profile: { name, email: user.email } }, { merge: true }); }
     try { localStorage.setItem(BASE_KEY + ':' + user.uid, JSON.stringify(st)); } catch (e) { /* ignore */ }
     writeJSON('p2p-synced:' + user.uid, at);
+    wipeLocalAccounts();
     startSession({ uid: user.uid, email: user.email, name });
   };
   const forgot = async () => {
