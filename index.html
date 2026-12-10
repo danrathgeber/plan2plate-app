@@ -3964,7 +3964,12 @@ function openStoreList() {
   const groups = order.map(sec => [sec, items.filter(i => i.section === sec).sort((a, b) => a.label.localeCompare(b.label))]).filter(g => g[1].length);
   const prog = h('div', { class: 'store-prog' });
   const bar = h('div', { class: 'store-bar' }, h('span'));
-  const upd = () => { const n = items.filter(i => ticks[i.key]).length; prog.textContent = n + ' of ' + items.length + ' items in your cart'; bar.firstChild.style.width = (items.length ? n / items.length * 100 : 0) + '%'; };
+  // One button: Select all until everything is ticked, then Unselect all.
+  const allBtn = h('button', { class: 'btn small secondary', onclick: () => {
+    const all = items.length && items.every(i => ticks[i.key]);
+    if (all) for (const k in ticks) delete ticks[k]; else for (const i of items) ticks[i.key] = true;
+    save(); openStoreList(); } });
+  const upd = () => { const n = items.filter(i => ticks[i.key]).length; allBtn.textContent = items.length && n === items.length ? 'Unselect all' : 'Select all'; prog.textContent = n + ' of ' + items.length + ' items in your cart'; bar.firstChild.style.width = (items.length ? n / items.length * 100 : 0) + '%'; };
   const body = groups.map(([sec, list], gi) => h('div', { class: 'store-sec' },
     h('div', { class: 'store-sec-h' }, h('span', { class: 'store-step' }, String(gi + 1)), h('b', {}, (SECTION_ICON[sec] || '') + ' ' + sec), h('span', { class: 'quiet' }, list.length + (list.length === 1 ? ' item' : ' items'))),
     ...list.map(i => {
@@ -3979,7 +3984,7 @@ function openStoreList() {
     h('p', { class: 'quiet' }, 'Save-On-Foods Cumberland, in walking order. About ' + money(items.reduce((t, i) => t + i.price, 0)) + ' at this week’s prices.'),
     h('div', { class: 'store-top' }, prog, bar,
       h('div', { class: 'row wrap', style: 'margin-top:8px' }, h('button', { class: 'btn small secondary', onclick: () => { closeSheet(); openRouteEditor(); } }, 'Change section order'),
-        h('button', { class: 'btn small secondary', onclick: () => { for (const k in ticks) delete ticks[k]; save(); openStoreList(); } }, 'Untick all'))),
+        allBtn)),
     ...body,
     h('div', { class: 'card store-done' }, h('b', {}, 'Finished shopping?'),
       h('p', { class: 'quiet' }, 'Everything on this list goes into your pantry, and this week’s meals move to the Cook tab.'),
