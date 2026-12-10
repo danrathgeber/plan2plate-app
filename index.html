@@ -516,6 +516,8 @@ nav.tabs button span { white-space: nowrap; }
 .sub-txt { color: #4E6A58; font-style: italic; }
 .sub-note { background: #EEF7F1; border-radius: 10px; padding: 8px 10px; color: #2E5A3E; }
 .store-item .si-brand { display: block; font-size: 12.5px; margin-top: 1px; }
+.auth-forgot { text-align: right; margin: 8px 0 0; }
+.auth-submit:disabled { opacity: .7; cursor: progress; }
 
 </style>
 </head>
@@ -1726,8 +1728,33 @@ const TYPES = [['breakfast', 'Breakfasts'], ['lunch', 'Lunches'], ['supper', 'Su
 const SESSION_KEY = 'p2p-session', ACCOUNTS_KEY = 'p2p-accounts', BASE_KEY = 'p2p-prototype-v1';
 function readJSON(k, d) { try { return JSON.parse(localStorage.getItem(k)) || d; } catch (e) { return d; } }
 function writeJSON(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* ignore */ } }
+// Firebase project for accounts that work on every device. null = accounts are kept on this device only.
+const FIREBASE_CONFIG = {
+  apiKey: 'AIzaSyACPeD-YbLTIbs6gzYt_wC44JrgSL1JVS4', // public by design: access is controlled by the Firestore rules
+  authDomain: 'plan2plate-37536.firebaseapp.com',
+  projectId: 'plan2plate-37536',
+  storageBucket: 'plan2plate-37536.firebasestorage.app',
+  messagingSenderId: '388511285483',
+  appId: '1:388511285483:web:e169512f7e16e2d705feae',
+};
+const FIREBASE_VERSION = '13.5.0';
 var session = readJSON(SESSION_KEY, null);
-const STORE_KEY = session && session.email ? BASE_KEY + ':' + session.email : BASE_KEY;
+// With Firebase on, an old device-only login has to sign in again (its data moves to the new account then).
+if (FIREBASE_CONFIG && session && !session.guest && !session.uid) { writeJSON(SESSION_KEY, null); session = null; }
+const STORE_KEY = session && session.uid ? BASE_KEY + ':' + session.uid : session && session.email ? BASE_KEY + ':' + session.email : BASE_KEY;
+let fbPromise = null;
+// Loads Firebase from Google's servers the first time it's needed. Resolves to null if it can't load.
+function firebase() {
+  if (!FIREBASE_CONFIG) return Promise.resolve(null);
+  if (!fbPromise) fbPromise = (async () => {
+    const base = 'https://www.gstatic.com/firebasejs/' + FIREBASE_VERSION + '/firebase-';
+    const [appM, authM, fsM] = await Promise.all([import(base + 'app.js'), import(base + 'auth.js'), import(base + 'firestore.js')]);
+    const app = appM.initializeApp(FIREBASE_CONFIG);
+    return Object.assign({ auth: authM.getAuth(app), db: fsM.getFirestore(app) }, authM, fsM);
+  })().catch(e => { console.warn('Firebase unavailable', e); return null; });
+  return fbPromise;
+}
+const withTimeout = (p, ms) => Promise.race([p, new Promise(r => setTimeout(() => r(null), ms))]);
 
 const DEFAULT_STATE = {
   setupDone: false,
@@ -1759,22 +1786,84 @@ let state = load();
 // A More Rewards number given at sign-up moves into that account's saved data.
 if (session && session.rewards && !state.rewards) state.rewards = session.rewards;
 if (session && session.address && !(state.order && state.order.address && state.order.address.street)) { state.order = state.order || {}; state.order.address = Object.assign({}, session.address); }
+function fromRaw(raw) {
+  const st = Object.assign(structuredClone(DEFAULT_STATE), typeof raw === 'string' ? JSON.parse(raw) : raw);
+  // Data version 2 switched to real Save-On prices: old hand edits of sample prices no longer apply.
+  if (st.dataVersion !== 3) { st.priceEdits = {}; st.dataVersion = 3; } // prices now come only from the weekly update
+  return st;
+}
 function load() {
   try {
     const raw = localStorage.getItem(STORE_KEY);
-    if (raw) {
-      const st = Object.assign(structuredClone(DEFAULT_STATE), JSON.parse(raw));
-      // Data version 2 switched to real Save-On prices: old hand edits of sample prices no longer apply.
-      if (st.dataVersion !== 3) { st.priceEdits = {}; st.dataVersion = 3; } // prices now come only from the weekly update
-      return st;
-    }
+    if (raw) return fromRaw(raw);
   } catch (e) { /* storage unavailable: keep in memory */ }
   return structuredClone(DEFAULT_STATE);
 }
 function save() {
   prodCache = {}; for (const k in hasCache) delete hasCache[k];
   try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) { /* in-memory only */ }
+  pushSoon();
 }
+
+// ---------- cloud sync (Firebase) ----------
+// Each account's data is one document, users/<uid>: the whole saved state as JSON plus when it changed.
+// Changes upload a moment after they're made; opening the app (or coming back to it) downloads newer data.
+const SYNC_KEY = () => 'p2p-synced:' + (session && session.uid);
+let pushTimer = null, pushing = false, dirty = false;
+const cloudOn = () => !!(FIREBASE_CONFIG && session && session.uid);
+function cloudJSON(st) {
+  let json = JSON.stringify(st);
+  if (json.length > 900000 && st.brand && st.brand.logo) json = JSON.stringify(Object.assign({}, st, { brand: Object.assign({}, st.brand, { logo: null }) })); // documents max out at 1 MB
+  return json;
+}
+function pushSoon() { if (!cloudOn()) return; dirty = true; clearTimeout(pushTimer); pushTimer = setTimeout(pushNow, 1200); }
+async function pushNow() {
+  if (!cloudOn() || pushing) return;
+  const f = await firebase(); if (!f || !f.auth.currentUser) return;
+  pushing = true; dirty = false;
+  const at = Date.now();
+  try {
+    await f.setDoc(f.doc(f.db, 'users', session.uid), { state: cloudJSON(state), updatedAt: at, profile: { name: session.name || '', email: session.email || '' } }, { merge: true });
+    writeJSON(SYNC_KEY(), at);
+  } catch (e) { dirty = true; console.warn('Sync failed', e); }
+  pushing = false;
+  if (dirty) pushSoon();
+}
+async function pullNow() {
+  if (!cloudOn() || dirty || pushing) return;
+  const f = await firebase(); if (!f || !f.auth.currentUser) return;
+  try {
+    const snap = await f.getDoc(f.doc(f.db, 'users', session.uid));
+    if (!snap.exists()) { pushSoon(); return; }
+    const d = snap.data(), mine = readJSON(SYNC_KEY(), 0);
+    if (d.updatedAt > mine && d.state && !dirty) {
+      state = fromRaw(d.state);
+      try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) { /* ignore */ }
+      writeJSON(SYNC_KEY(), d.updatedAt);
+      prodCache = {}; for (const k in hasCache) delete hasCache[k];
+      if (!document.getElementById('sheet')) render();
+    }
+  } catch (e) { console.warn('Sync failed', e); }
+}
+function startCloud() {
+  if (!cloudOn()) return;
+  firebase().then(f => {
+    if (!f) return;
+    f.onAuthStateChanged(f.auth, u => {
+      if (!u) { writeJSON(SESSION_KEY, null); session = null; render(); return; } // signed out, or the sign-in expired
+      pullNow();
+    });
+  });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') pullNow(); else if (dirty) pushNow(); });
+}
+const FB_ERRORS = {
+  'auth/invalid-credential': 'That email and password don’t match an account.', 'auth/wrong-password': 'That email and password don’t match an account.',
+  'auth/user-not-found': 'That email and password don’t match an account.', 'auth/email-already-in-use': 'There’s already an account with that email. Log in instead.',
+  'auth/weak-password': 'Use a stronger password (at least 8 characters).', 'auth/invalid-email': 'Enter a valid email address.',
+  'auth/too-many-requests': 'Too many tries. Wait a few minutes, or reset your password.', 'auth/network-request-failed': 'Can’t reach the sign-in service. Check your internet connection.',
+  'auth/requires-recent-login': 'For your security, sign out and back in, then try again.',
+};
+const fbError = e => FB_ERRORS[e && e.code] || 'Something went wrong (' + ((e && e.code) || 'unknown') + '). Try again.';
 
 // ---------- helpers ----------
 const PMAP = Object.fromEntries(PRODUCTS.map(p => [p.id, p]));
@@ -2337,7 +2426,10 @@ async function hashPassword(pw, salt) {
   let x = 0; for (const b of data) x = (x * 31 + b) | 0; return 'weak-' + x; // very old browsers only
 }
 function startSession(sess) { writeJSON(SESSION_KEY, sess); location.reload(); }
-function signOut() { writeJSON(SESSION_KEY, null); location.reload(); }
+async function signOut() {
+  if (cloudOn()) { if (dirty) await withTimeout(pushNow(), 4000); const f = await firebase(); if (f) { try { await f.signOut(f.auth); } catch (e) { /* ignore */ } } }
+  writeJSON(SESSION_KEY, null); location.reload();
+}
 let authMode = 'signup';
 function renderAuth() {
   const r = root();
@@ -2376,6 +2468,28 @@ function renderAuth() {
   let guestData = null; try { const g = JSON.parse(localStorage.getItem(BASE_KEY) || 'null'); if (g && g.setupDone) guestData = g; } catch (e) { /* ignore */ }
   const bring = h('input', { type: 'checkbox', checked: true });
   const isUp = authMode === 'signup';
+  const submitBtn = h('button', { class: 'btn auth-submit', type: 'submit' }, isUp ? 'Create account' : 'Log in');
+  const busy = on => { submitBtn.disabled = on; submitBtn.textContent = on ? (isUp ? 'Creating your account…' : 'Logging in…') : (isUp ? 'Create account' : 'Log in'); };
+  // Signed in online: use the account's saved data (or upload what we have), then open the app.
+  const cloudStart = async (f, user, name, initial) => {
+    const ref = f.doc(f.db, 'users', user.uid);
+    const snap = await f.getDoc(ref);
+    let st, at = Date.now();
+    if (snap.exists() && snap.data().state) { st = fromRaw(snap.data().state); at = snap.data().updatedAt || at; }
+    else { st = initial || structuredClone(DEFAULT_STATE); await f.setDoc(ref, { state: cloudJSON(st), updatedAt: at, profile: { name, email: user.email } }, { merge: true }); }
+    try { localStorage.setItem(BASE_KEY + ':' + user.uid, JSON.stringify(st)); } catch (e) { /* ignore */ }
+    writeJSON('p2p-synced:' + user.uid, at);
+    startSession({ uid: user.uid, email: user.email, name });
+  };
+  const forgot = async () => {
+    err.textContent = '';
+    const email = emailI.value.trim().toLowerCase();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { err.textContent = 'Type your email above first, then tap “Forgot password?”.'; return; }
+    const f = await withTimeout(firebase(), 12000);
+    if (!f) { err.textContent = 'Can’t reach the sign-in service. Check your internet connection.'; return; }
+    try { await f.sendPasswordResetEmail(f.auth, email); err.textContent = ''; toast('If there’s an account for ' + email + ', a reset link is on its way'); }
+    catch (x) { err.textContent = fbError(x); }
+  };
   const submit = async e => {
     e.preventDefault(); err.textContent = '';
     const email = emailI.value.trim().toLowerCase(), pw = pwI.value;
@@ -2394,6 +2508,20 @@ function renderAuth() {
         if (!phoneOk(phI.value)) { err.textContent = 'Add a 10-digit phone number with your address, so the driver can reach you.'; addrBox.open = true; return; }
         address = { street: stI.value.trim(), unit: unI.value.trim(), city: ciI.value.trim() || 'Saskatoon', postal, phone: cleanPhone(phI.value), notes: '' };
       }
+      if (FIREBASE_CONFIG) {
+        busy(true);
+        const f = await withTimeout(firebase(), 12000);
+        if (!f) { busy(false); err.textContent = 'Can’t reach the sign-in service. Check your internet connection.'; return; }
+        try {
+          const cred = await f.createUserWithEmailAndPassword(f.auth, email, pw);
+          await f.updateProfile(cred.user, { displayName: name });
+          const st = guestData && bring.checked ? fromRaw(guestData) : structuredClone(DEFAULT_STATE);
+          if (rewards) st.rewards = rewards;
+          if (address) st.order.address = address;
+          await cloudStart(f, cred.user, name, st);
+        } catch (x) { busy(false); err.textContent = fbError(x); }
+        return;
+      }
       if (accounts[email]) { err.textContent = 'There’s already an account for that email on this device. Log in instead.'; return; }
       const salt = Math.random().toString(36).slice(2) + Date.now().toString(36);
       accounts[email] = { name, salt, hash: await hashPassword(pw, salt), created: today() };
@@ -2402,7 +2530,30 @@ function renderAuth() {
       startSession(Object.assign({ email, name }, rewards ? { rewards } : {}, address ? { address } : {}));
     } else {
       const a = accounts[email];
-      if (!a || a.hash !== await hashPassword(pw, a.salt)) { err.textContent = 'That email and password don’t match an account on this device.'; pwI.value = ''; return; }
+      const localOk = !!a && a.hash === await hashPassword(pw, a.salt);
+      if (FIREBASE_CONFIG) {
+        busy(true);
+        const f = await withTimeout(firebase(), 12000);
+        if (!f) { busy(false); err.textContent = 'Can’t reach the sign-in service. Check your internet connection.'; return; }
+        try {
+          const cred = await f.signInWithEmailAndPassword(f.auth, email, pw);
+          await cloudStart(f, cred.user, cred.user.displayName || (a && a.name) || email, null);
+        } catch (x) {
+          // An account made on this device before online accounts existed: move it online with the same password.
+          if (localOk && /invalid-credential|user-not-found/.test(x.code || '')) {
+            try {
+              const cred = await f.createUserWithEmailAndPassword(f.auth, email, pw);
+              await f.updateProfile(cred.user, { displayName: a.name });
+              const old = localStorage.getItem(BASE_KEY + ':' + email);
+              await cloudStart(f, cred.user, a.name, old ? fromRaw(old) : structuredClone(DEFAULT_STATE));
+              return;
+            } catch (y) { busy(false); err.textContent = fbError(y); return; }
+          }
+          busy(false); err.textContent = fbError(x); pwI.value = '';
+        }
+        return;
+      }
+      if (!localOk) { err.textContent = 'That email and password don’t match an account on this device.'; pwI.value = ''; return; }
       startSession({ email, name: a.name });
     }
   };
@@ -2419,27 +2570,34 @@ function renderAuth() {
           isUp ? nameF : null, emailF, pwF, isUp ? pw2F : null, isUp ? rewF : null, isUp ? addrBox : null,
           isUp && guestData ? h('label', { class: 'auth-bring' }, bring, h('span', {}, 'Bring over the plan and pantry already on this device')) : null,
           err,
-          h('button', { class: 'btn auth-submit', type: 'submit' }, isUp ? 'Create account' : 'Log in'),
+          submitBtn,
+          !isUp && FIREBASE_CONFIG ? h('p', { class: 'auth-forgot' }, h('button', { type: 'button', class: 'linkish', onclick: forgot }, 'Forgot password?')) : null,
           h('p', { class: 'quiet auth-switch' }, isUp ? 'Already have an account? ' : 'New to Plan 2 Plate? ',
             h('button', { type: 'button', class: 'linkish', onclick: () => { authMode = isUp ? 'login' : 'signup'; renderAuth(); } }, isUp ? 'Log in' : 'Create an account')))),
       h('div', { class: 'auth-skip' },
         h('button', { class: 'btn secondary', onclick: () => startSession({ guest: true }) }, 'Skip login (for testing)'),
-        h('p', { class: 'quiet' }, 'Prototype: accounts are saved on this device only, and each one keeps its own plan and pantry. Signing in on other devices comes with the full version.'))));
+        h('p', { class: 'quiet' }, FIREBASE_CONFIG ? 'Your account works on any phone or computer, and keeps your plan, pantry and orders in sync. Skip login keeps everything in this browser only.' : 'Prototype: accounts are saved on this device only, and each one keeps its own plan and pantry.'))));
   window.scrollTo(0, 0);
 }
 function renderProfile(main) {
   const accounts = readJSON(ACCOUNTS_KEY, {});
-  const acct = session && session.email ? accounts[session.email] : null;
+  const cloud = cloudOn();
+  const acct = cloud ? { name: session.name } : session && session.email ? accounts[session.email] : null;
   const dropSessionCopy = k => { if (session && session[k]) { delete session[k]; writeJSON(SESSION_KEY, session); } };
   const field = (label, input, hint) => h('label', { class: 'pf-field' }, h('span', { class: 'pf-label' }, label), input, hint ? h('span', { class: 'quiet pf-hint' }, hint) : null);
   const inp = (attrs) => h('input', Object.assign({ class: 'pf-input', type: 'text' }, attrs));
   main.append(h('h2', {}, 'Your profile'));
   // Account
   if (acct) {
-    const nameI = inp({ value: acct.name, autocomplete: 'name', onchange: e => { const v = e.target.value.trim(); if (!v) { e.target.value = acct.name; return; } acct.name = v; accounts[session.email] = acct; writeJSON(ACCOUNTS_KEY, accounts); session.name = v; writeJSON(SESSION_KEY, session); toast('Name saved'); } });
+    const nameI = inp({ value: acct.name, autocomplete: 'name', onchange: async e => {
+      const v = e.target.value.trim(); if (!v) { e.target.value = acct.name; return; }
+      acct.name = v; session.name = v; writeJSON(SESSION_KEY, session);
+      if (cloud) { const f = await firebase(); if (f && f.auth.currentUser) { try { await f.updateProfile(f.auth.currentUser, { displayName: v }); } catch (x) { /* ignore */ } } pushSoon(); }
+      else { accounts[session.email] = acct; writeJSON(ACCOUNTS_KEY, accounts); }
+      toast('Name saved'); } });
     main.append(h('div', { class: 'card pf-card' }, h('h3', {}, 'Account'),
       field('Name', nameI),
-      field('Email', inp({ value: session.email, disabled: true }), 'Your email signs you in, so it can’t be changed here.'),
+      field('Email', inp({ value: session.email, disabled: true }), 'Your email signs you in, so it can’t be changed here.' + (cloud ? ' Your account works on any phone or computer.' : '')),
       h('div', { class: 'row', style: 'margin-top:6px' }, h('button', { class: 'btn secondary', onclick: signOut }, 'Sign out'))));
   } else {
     main.append(h('div', { class: 'card pf-card' }, h('h3', {}, 'Account'),
@@ -2472,9 +2630,16 @@ function renderProfile(main) {
       field('Current password', cur), field('New password', nw), field('Verify new password', nw2), show, msg,
       h('button', { class: 'btn', onclick: async () => {
         msg.textContent = '';
-        if (acct.hash !== await hashPassword(cur.value, acct.salt)) { msg.textContent = 'Your current password isn’t right.'; return; }
         if (nw.value.length < 8) { msg.textContent = 'Use at least 8 characters for your new password.'; return; }
         if (nw.value !== nw2.value) { msg.textContent = 'The two new passwords don’t match.'; return; }
+        if (cloud) {
+          const f = await firebase(); const u = f && f.auth.currentUser;
+          if (!u) { msg.textContent = 'Can’t reach the sign-in service. Check your internet connection.'; return; }
+          try { await f.reauthenticateWithCredential(u, f.EmailAuthProvider.credential(u.email, cur.value)); await f.updatePassword(u, nw.value); }
+          catch (x) { msg.textContent = /invalid-credential|wrong-password/.test(x.code || '') ? 'Your current password isn’t right.' : fbError(x); return; }
+          cur.value = nw.value = nw2.value = ''; toast('Password changed'); return;
+        }
+        if (acct.hash !== await hashPassword(cur.value, acct.salt)) { msg.textContent = 'Your current password isn’t right.'; return; }
         acct.salt = Math.random().toString(36).slice(2) + Date.now().toString(36);
         acct.hash = await hashPassword(nw.value, acct.salt);
         accounts[session.email] = acct; writeJSON(ACCOUNTS_KEY, accounts);
@@ -3985,6 +4150,7 @@ function openSteps(m, i = -1) {
 }
 
 render();
+startCloud();
 
 // ---------- installable app (Android "Install app") ----------
 // Only on the real site: the Claude preview runs in a frame where this doesn't apply.
