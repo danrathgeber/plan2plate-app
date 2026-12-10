@@ -3160,7 +3160,7 @@ function renderList(main) {
   main.append(
     h('div', { class: 'card place-card' },
       h('h3', {}, 'Ready to order?'),
-      h('p', { class: 'quiet' }, 'Place order sends us your list. We fill your Save-On-Foods cart, then stop for you to check the total and pay.'),
+      h('p', { class: 'quiet' }, 'Plan 2 Plate is in testing: placing an order saves it as a test order, but nothing is bought and orders aren’t being filled yet.'),
       h('p', { class: 'quiet' }, 'Groceries ' + money(L.cost + extrasTotal()) + ' · ' + fulfilFee().label + '. Save-On charges the prices on the ' + (state.order.method === 'delivery' ? 'delivery' : 'pickup') + ' day, and weighed items by actual weight.'),
       L.cost + extrasTotal() < MIN_ORDER ? h('p', { class: 'min-warn' }, '⚠️ Save-On’s minimum online order is ' + money(MIN_ORDER) + '. Add ' + money(MIN_ORDER - L.cost - extrasTotal()) + ' more to place it.') : null,
       h('button', { class: 'btn accent place-btn', onclick: () => tryPlaceOrder(L) }, '🛒 Place order · ' + money(L.cost + extrasTotal()))));
@@ -3300,11 +3300,11 @@ function placeOrder(L) {
 }
 function openOrderSent(rec, ok) {
   const box = h('textarea', { class: 'copy', readonly: true }, rec.orderBody);
-  openSheet(h('h2', {}, ok ? '✅ Order sent' : '✅ Order ready to send'),
+  openSheet(h('h2', {}, ok ? '✅ Test order placed' : 'Test order not sent'),
     h('p', { class: 'quiet' }, ok
-      ? 'We’ve got order ' + rec.id + '. We’ll fill your Save-On-Foods cart, then stop for you to check the total and pay.'
-      : cloudOn() ? 'We couldn’t send it just now (check your connection). Copy the order below and email it to dan@plan2plate.com, and we’ll take it from there.'
-        : 'You’re testing without an account, so the order wasn’t sent. Sign up on the Profile tab to place real orders, or copy it below.'),
+      ? 'Test order ' + rec.id + ' was placed successfully. Orders aren’t being accepted at this time, so nothing will be bought or delivered.'
+      : cloudOn() ? 'The test order couldn’t be saved just now (check your connection). Orders aren’t being accepted at this time, so nothing will be bought.'
+        : 'You’re testing without an account, so the test order wasn’t saved. Orders aren’t being accepted at this time.'),
     h('div', { class: 'row wrap', style: 'margin:10px 0' },
       h('button', { class: 'btn', onclick: async () => { try { await navigator.clipboard.writeText(rec.orderBody); toast('Order copied'); } catch (e) { box.select(); toast('Select the text and copy it'); } } }, ok ? 'Copy order' : 'Copy order'),
       h('button', { class: 'btn secondary', onclick: () => closeSheet() }, 'Done')),
@@ -4294,21 +4294,21 @@ function storeLink(p) {
 function lastOrderCard() {
   const last = (state.orders || [])[(state.orders || []).length - 1];
   if (!last) return null;
-  const STATUS = { new: 'Order sent', in_cart: 'In your Save-On cart, waiting for you to pay', placed: 'Placed with Save-On-Foods' };
-  const info = h('div', { class: 'quiet' }, last.sent ? 'Checking for updates…' : 'Not sent yet: copy the order and send it to us.');
+  const STATUS = { new: 'Test order placed. Orders aren’t being accepted at this time.', in_cart: 'In your Save-On cart, waiting for you to pay', placed: 'Placed with Save-On-Foods' };
+  const info = h('div', { class: 'quiet' }, last.sent ? 'Test order placed. Orders aren’t being accepted at this time.' : 'Test order not sent.');
   const card = h('div', { class: 'card order-status' }, h('h3', {}, '🧾 Order ' + last.id), info,
     h('button', { class: 'linkish', onclick: () => openOrderSent({ id: last.id, orderBody: last.text }, last.sent) }, 'View or copy the order'));
   if (last.sent) getDb().then(async db => {
-    if (!db) { info.textContent = 'Order sent.'; return; }
+    if (!db) { info.textContent = 'Test order placed. Orders aren’t being accepted at this time.'; return; }
     try {
       const d = await db.doc('orders/' + last.id).get();
       const r = d && typeof d.data === 'function' ? d.data() : d;
-      if (!r) { info.textContent = 'Order sent.'; return; }
+      if (!r) { info.textContent = 'Test order placed. Orders aren’t being accepted at this time.'; return; }
       const f = r.fulfilment || {}, t = r.totals || {};
       info.replaceChildren(h('div', {}, STATUS[r.status] || r.status),
         f.actualFee != null ? h('div', {}, (f.method === 'delivery' ? 'Delivery' : 'Pickup') + ' fee: ' + money(Number(f.actualFee))) : h('div', {}, f.feeNote || ''),
         t.cartTotal != null ? h('div', {}, 'Save-On total: ' + money(Number(t.cartTotal))) : null);
-    } catch (e) { info.textContent = 'Order sent.'; }
+    } catch (e) { info.textContent = 'Test order placed. Orders aren’t being accepted at this time.'; }
   });
   return card;
 }
