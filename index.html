@@ -2453,7 +2453,7 @@ function flowNav() {
   const next = FLOW[i + 1] || ['plan', 'Plan next week', 'Start your next plan'];
   return h('div', { class: 'flow-nav' },
     prev ? h('button', { class: 'btn secondary flow-back', onclick: () => goTab(prev[0]) }, '← ' + prev[1]) : h('span'),
-    h('button', { class: 'btn flow-next', onclick: () => goTab(next[0]) },
+    h('button', { class: 'btn flow-next', onclick: () => (!FLOW[i + 1] && !state.plan.length && state.cooking) ? planNextWeek() : goTab(next[0]) },
       h('span', { class: 'flow-label' }, (FLOW[i + 1] ? 'Next: ' : '') + next[1] + ' →'),
       h('span', { class: 'flow-sub' }, next[2])));
 }
@@ -2837,7 +2837,7 @@ function renderPlan(main) {
     h('h2', {}, 'This week’s meals'),
     h('p', { class: 'quiet' }, 'Built from your settings, pantry and this week’s sales. Lock the meals you like, then Regenerate to replace the rest, or Swap one meal at a time.'),
     h('div', { class: 'row wrap' },
-      h('button', { class: 'btn', onclick: () => { buildPlan({ regen: true }); save(); render(); toast(state.plan.some(m => m.locked) ? 'New meals for everything not locked' : 'New plan built'); } }, state.plan.length ? '↻ Regenerate' : state.cooking && state.cooking.meals.length ? 'Plan next week' : 'Build my plan'),
+      h('button', { class: 'btn', onclick: () => { if (!state.plan.length && state.cooking) { planNextWeek(); return; } buildPlan({ regen: true }); save(); render(); toast(state.plan.some(m => m.locked) ? 'New meals for everything not locked' : 'New plan built'); } }, state.plan.length ? '↻ Regenerate' : state.cooking && state.cooking.meals.length ? 'Plan next week' : 'Build my plan'),
       h('button', { class: 'btn secondary', onclick: () => openPicker() }, '+ Add a meal')));
   if (!state.plan.length) {
     const c = state.cooking;
@@ -3501,7 +3501,7 @@ function extrasSection() {
 
 // ---------- wrapping up the last order: cooked or skipped ----------
 // Meals from the last order not marked yet. Only asked about once a new plan exists (the next order).
-const unmarked = () => state.plan.length && state.cooking ? state.cooking.meals.filter(m => !m.done && !m.skipped && RMAP[m.rid]) : [];
+const unmarked = () => state.cooking ? state.cooking.meals.filter(m => !m.done && !m.skipped && RMAP[m.rid]) : [];
 // Bring a skipped meal into the next plan. Its food is still in the pantry, so only what's missing or expired is bought.
 function carryMeal(m) {
   m.carried = true;
@@ -3522,6 +3522,11 @@ function uncarry(m) {
   m.carried = false;
   state.carry = state.carry.filter(x => x !== m.rid);
   state.plan = state.plan.filter(x => !(x.carried && x.rid === m.rid));
+}
+// Next week's plan: first ask how last week went (cooked or skipped), so the pantry is right
+// and skipped meals can carry over, then build the new plan.
+function planNextWeek() {
+  openWrap(() => { buildPlan({ regen: true }); save(); tab = 'plan'; render(); toast('Next week’s plan is ready'); });
 }
 function openWrap(after) {
   const meals = unmarked();
@@ -3551,7 +3556,7 @@ function openWrap(after) {
     toast(n ? n + ' skipped meal' + (n > 1 ? 's' : '') + ' added to this plan. List updated.' : 'Pantry updated');
     if (after) after();
   };
-  const later = () => { state.wrapAsked = planSig(); save(); closeSheet(); render(); };
+  const later = () => { state.wrapAsked = planSig(); save(); closeSheet(); render(); if (after) after(); };
   const actions = () => h('div', { class: 'row', style: 'margin:12px 0' }, h('button', { class: 'btn accent', onclick: confirm }, 'Confirm'), h('button', { class: 'btn secondary', onclick: later }, 'Later'));
   openSheet(h('h2', {}, 'How did last week go?'),
     h('p', { class: 'quiet' }, meals.length + ' meal' + (meals.length > 1 ? 's' : '') + ' from your last order weren’t marked. Cooked meals come out of your pantry; skipped meals leave their food in it.'),
