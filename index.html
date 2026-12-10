@@ -530,6 +530,8 @@ nav.tabs button span { white-space: nowrap; }
 .scan-video { width: 100%; height: 100%; object-fit: cover; display: block; }
 .scan-box { position: absolute; left: 10%; right: 10%; top: 32%; bottom: 32%; border: 3px solid #27BD5C; border-radius: 10px; box-shadow: 0 0 0 999px rgba(0,0,0,.35); }
 .scan-status { margin-top: 8px; }
+.scan-alt { margin-top: 14px; padding: 12px 14px; border-radius: 12px; background: var(--card, #fff); border: 1px solid rgba(0,0,0,.08); }
+.scan-alt p { margin: 4px 0 10px; }
 
 </style>
 </head>
@@ -2615,14 +2617,40 @@ const ZXING_URL = 'https://cdn.jsdelivr.net/npm/@zxing/browser@0.2.1/+esm';
 function scanCardButton(onNumber) {
   return h('button', { type: 'button', class: 'btn small secondary scan-btn', onclick: () => scanCard(onNumber) }, '📷 Scan my card');
 }
+// Read a barcode from a picture (a screenshot of the card in the Save-On app).
+async function barcodeFromImage(file) {
+  if ('BarcodeDetector' in window) {
+    try {
+      const bmp = await createImageBitmap(file);
+      const codes = await new BarcodeDetector().detect(bmp);
+      if (codes.length) return codes[0].rawValue;
+    } catch (e) { /* fall back to ZXing */ }
+  }
+  const url = URL.createObjectURL(file);
+  try {
+    const { BrowserMultiFormatReader } = await import(ZXING_URL);
+    const res = await new BrowserMultiFormatReader().decodeFromImageUrl(url);
+    return res ? res.getText() : '';
+  } catch (e) { return ''; } finally { URL.revokeObjectURL(url); }
+}
 async function scanCard(onNumber) {
   const video = h('video', { class: 'scan-video', playsinline: true, muted: true, autoplay: true });
   const status = h('p', { class: 'quiet scan-status' }, 'Starting the camera…');
   let stream = null, stopped = false, zx = null;
   const stop = () => { if (stopped) return; stopped = true; try { zx && zx.stop && zx.stop(); } catch (e) { /* ignore */ } if (stream) stream.getTracks().forEach(t => t.stop()); };
+  const pick = h('input', { type: 'file', accept: 'image/*', style: 'display:none', onchange: async () => {
+    const f = pick.files && pick.files[0]; if (!f) return;
+    status.textContent = 'Reading the barcode in your screenshot…';
+    const code = await barcodeFromImage(f);
+    if (!code || !found(code)) status.textContent = 'Couldn’t find a barcode in that picture. Try a screenshot where the whole barcode shows, or type the number.';
+  } });
   openSheet(h('h2', {}, '📷 Scan your More Rewards card'),
-    h('p', { class: 'quiet' }, 'Hold the barcode on the back of your card (or in the Save-On app) inside the box.'),
+    h('p', { class: 'quiet' }, 'Point your camera at the barcode on the back of your plastic card and line it up inside the green box.'),
     h('div', { class: 'scan-frame' }, video, h('div', { class: 'scan-box' })), status,
+    h('div', { class: 'scan-alt' },
+      h('strong', {}, 'Card is in the Save-On app on this phone?'),
+      h('p', { class: 'quiet' }, 'Open your card in the Save-On app, take a screenshot, then come back and choose it here.'),
+      h('button', { type: 'button', class: 'btn small secondary', onclick: () => pick.click() }, '🖼️ Use a screenshot'), pick),
     h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'btn secondary', onclick: () => { stop(); closeSheet(); } }, 'Cancel')));
   const watch = setInterval(() => { if (!document.contains(video)) { stop(); clearInterval(watch); } }, 500); // pop-up closed some other way
   const found = raw => {
@@ -2633,7 +2661,7 @@ async function scanCard(onNumber) {
   try {
     stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 } }, audio: false });
   } catch (e) {
-    status.textContent = e && e.name === 'NotAllowedError' ? 'Camera access was blocked. Allow the camera for this site, or type the number instead.' : 'Couldn’t open the camera on this device. Type the number instead.';
+    status.textContent = e && e.name === 'NotAllowedError' ? 'Camera access was blocked. Allow the camera for this site, use a screenshot below, or type the number.' : 'Couldn’t open the camera on this device. Use a screenshot below, or type the number.';
     return;
   }
   if (stopped) { stop(); return; }
