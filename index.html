@@ -518,6 +518,12 @@ nav.tabs button span { white-space: nowrap; }
 .store-item .si-brand { display: block; font-size: 12.5px; margin-top: 1px; }
 .auth-forgot { text-align: right; margin: 8px 0 0; }
 .auth-submit:disabled { opacity: .7; cursor: progress; }
+.pf-save { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 4px; }
+.pf-save .btn:disabled { opacity: .45; cursor: default; }
+.pf-status { font-size: 14px; color: #6B766F; }
+.pf-status.ok { color: var(--brand-dark, #178A42); font-weight: 700; }
+.pf-status.bad { color: #A1301E; font-weight: 600; }
+.pf-signout { margin-top: 14px; padding-top: 12px; border-top: 1px solid rgba(23,36,28,.08); }
 
 </style>
 </head>
@@ -2598,40 +2604,67 @@ function renderProfile(main) {
   const field = (label, input, hint) => h('label', { class: 'pf-field' }, h('span', { class: 'pf-label' }, label), input, hint ? h('span', { class: 'quiet pf-hint' }, hint) : null);
   const inp = (attrs) => h('input', Object.assign({ class: 'pf-input', type: 'text' }, attrs));
   main.append(h('h2', {}, 'Your profile'));
+  // Each card saves with its own button, which lights up when something in that card changes.
+  const saveRow = (inputs, onSave, label = 'Save') => {
+    const msg = h('span', { class: 'pf-status' });
+    const btn = h('button', { class: 'btn', disabled: true, onclick: async () => {
+      btn.disabled = true; msg.className = 'pf-status'; msg.textContent = 'Saving…';
+      const problem = await onSave();
+      if (problem) { btn.disabled = false; msg.className = 'pf-status bad'; msg.textContent = problem; return; }
+      msg.className = 'pf-status ok'; msg.textContent = '✓ Saved';
+    } }, label);
+    for (const i of inputs) i.addEventListener('input', () => { btn.disabled = false; msg.className = 'pf-status'; msg.textContent = 'Unsaved changes'; });
+    return h('div', { class: 'pf-save' }, btn, msg);
+  };
   // Account
   if (acct) {
-    const nameI = inp({ value: acct.name, autocomplete: 'name', onchange: async e => {
-      const v = e.target.value.trim(); if (!v) { e.target.value = acct.name; return; }
-      acct.name = v; session.name = v; writeJSON(SESSION_KEY, session);
-      if (cloud) { const f = await firebase(); if (f && f.auth.currentUser) { try { await f.updateProfile(f.auth.currentUser, { displayName: v }); } catch (x) { /* ignore */ } } pushSoon(); }
-      else { accounts[session.email] = acct; writeJSON(ACCOUNTS_KEY, accounts); }
-      toast('Name saved'); } });
+    const nameI = inp({ value: acct.name, autocomplete: 'name' });
     main.append(h('div', { class: 'card pf-card' }, h('h3', {}, 'Account'),
       field('Name', nameI),
       field('Email', inp({ value: session.email, disabled: true }), 'Your email signs you in, so it can’t be changed here.' + (cloud ? ' Your account works on any phone or computer.' : '')),
-      h('div', { class: 'row', style: 'margin-top:6px' }, h('button', { class: 'btn secondary', onclick: signOut }, 'Sign out'))));
+      saveRow([nameI], async () => {
+        const v = nameI.value.trim(); if (!v) return 'Enter your name.';
+        acct.name = v; session.name = v; writeJSON(SESSION_KEY, session);
+        if (cloud) { const f = await firebase(); if (f && f.auth.currentUser) { try { await f.updateProfile(f.auth.currentUser, { displayName: v }); } catch (x) { return fbError(x); } } pushSoon(); }
+        else { accounts[session.email] = acct; writeJSON(ACCOUNTS_KEY, accounts); }
+        return null;
+      }),
+      h('div', { class: 'row pf-signout' }, h('button', { class: 'btn secondary', onclick: signOut }, 'Sign out'))));
   } else {
     main.append(h('div', { class: 'card pf-card' }, h('h3', {}, 'Account'),
       h('p', { class: 'quiet' }, 'You’re testing without an account. Your plan and pantry are saved in this browser.'),
       h('button', { class: 'btn', onclick: signOut }, 'Sign up or log in')));
   }
   // More Rewards
-  const rew = inp({ inputmode: 'numeric', value: state.rewards || '', placeholder: 'Card number', onchange: e => { const v = e.target.value.replace(/[\s-]/g, ''); if (v && !/^\d{8,20}$/.test(v)) { toast('Digits only, please'); e.target.value = state.rewards || ''; return; } state.rewards = v; dropSessionCopy('rewards'); save(); toast(v ? 'More Rewards card saved' : 'More Rewards card removed'); } });
+  const rew = inp({ inputmode: 'numeric', value: state.rewards || '', placeholder: 'Card number' });
   main.append(h('div', { class: 'card pf-card' }, h('h3', {}, 'More Rewards'),
-    field('Card number', rew, 'Optional. Claude makes sure it’s linked to your Save-On account when it places your order, so you earn points.')));
+    field('Card number', rew, 'Optional. Claude makes sure it’s linked to your Save-On account when it places your order, so you earn points.'),
+    saveRow([rew], () => {
+      const v = rew.value.replace(/[\s-]/g, '');
+      if (v && !/^\d{8,20}$/.test(v)) return 'Use digits only (8 to 20 of them).';
+      state.rewards = v; rew.value = v; dropSessionCopy('rewards'); save(); return null;
+    })));
   // Delivery address
   const a = state.order.address;
-  const setA = k => e => { a[k] = e.target.value.trim(); dropSessionCopy('address'); save(); toast('Address saved'); };
-  const postal = inp({ value: a.postal, autocomplete: 'postal-code', placeholder: 'S7V 1A1', maxlength: '7', onchange: e => {
-    const v = e.target.value.toUpperCase().replace(/\s+/g, ''), pc = v.length === 6 ? v.slice(0, 3) + ' ' + v.slice(3) : v;
-    if (pc && !POSTAL.test(pc)) { toast('Enter a valid postal code (e.g. S7V 1A1)'); e.target.value = a.postal; return; }
-    a.postal = pc; e.target.value = pc; dropSessionCopy('address'); save(); toast('Address saved'); } });
+  const stI = inp({ value: a.street, autocomplete: 'street-address', placeholder: '123 Main Street' }), unI = inp({ value: a.unit });
+  const poI = inp({ value: a.postal, autocomplete: 'postal-code', placeholder: 'S7V 1A1', maxlength: '7' }), ciI = inp({ value: a.city, autocomplete: 'address-level2' });
+  const phI = inp({ type: 'tel', inputmode: 'tel', autocomplete: 'tel', value: fmtPhone(a.phone), placeholder: '(306) 555-1234' });
+  const noI = inp({ value: a.notes, placeholder: 'Side door, buzz 12, leave on porch…' });
   main.append(h('div', { class: 'card pf-card' }, h('h3', {}, 'Delivery address'),
-    field('Street address', inp({ value: a.street, autocomplete: 'street-address', placeholder: '123 Main Street', onchange: setA('street') })),
-    h('div', { class: 'pf-two' }, field('Unit (optional)', inp({ value: a.unit, onchange: setA('unit') })), field('Postal code', postal)),
-    field('City', inp({ value: a.city, autocomplete: 'address-level2', onchange: setA('city') })),
-    field('Phone number', inp({ type: 'tel', inputmode: 'tel', autocomplete: 'tel', value: fmtPhone(a.phone), placeholder: '(306) 555-1234', onchange: e => { if (e.target.value && !phoneOk(e.target.value)) { toast('Enter a 10-digit phone number'); e.target.value = fmtPhone(a.phone); return; } a.phone = cleanPhone(e.target.value); e.target.value = fmtPhone(a.phone); dropSessionCopy('address'); save(); toast('Phone saved'); } }), 'Needed for delivery, so the driver can reach you.'),
-    field('Delivery notes (optional)', inp({ value: a.notes, placeholder: 'Side door, buzz 12, leave on porch…', onchange: setA('notes') }), 'Someone needs to be home for delivery, unless your notes say who can accept it.')));
+    field('Street address', stI),
+    h('div', { class: 'pf-two' }, field('Unit (optional)', unI), field('Postal code', poI)),
+    field('City', ciI),
+    field('Phone number', phI, 'Needed for delivery, so the driver can reach you.'),
+    field('Delivery notes (optional)', noI, 'Someone needs to be home for delivery, unless your notes say who can accept it.'),
+    saveRow([stI, unI, poI, ciI, phI, noI], () => {
+      const v = poI.value.toUpperCase().replace(/\s+/g, ''), pc = v.length === 6 ? v.slice(0, 3) + ' ' + v.slice(3) : v;
+      if (pc && !POSTAL.test(pc)) return 'Enter a valid postal code (e.g. S7V 1A1).';
+      if (phI.value.trim() && !phoneOk(phI.value)) return 'Enter a 10-digit phone number.';
+      if (stI.value.trim() && !phoneOk(phI.value)) return 'Add a 10-digit phone number with your address.';
+      Object.assign(a, { street: stI.value.trim(), unit: unI.value.trim(), postal: pc, city: ciI.value.trim() || 'Saskatoon', phone: cleanPhone(phI.value), notes: noI.value.trim() });
+      poI.value = a.postal; phI.value = fmtPhone(a.phone); ciI.value = a.city;
+      dropSessionCopy('address'); save(); return null;
+    }, 'Save address')));
   // Change password
   if (acct) {
     const cur = inp({ type: 'password', autocomplete: 'current-password' }), nw = inp({ type: 'password', autocomplete: 'new-password', placeholder: 'At least 8 characters' }), nw2 = inp({ type: 'password', autocomplete: 'new-password' });
