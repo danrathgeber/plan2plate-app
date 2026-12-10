@@ -543,6 +543,49 @@ nav.tabs button span { white-space: nowrap; }
 .flow-nav .flow-next:hover { background: #D7F0E0; }
 .add-note { margin-top: 6px; }
 .people-n { min-width: 28px; text-align: center; font-weight: 700; }
+/* Big centred confirmation */
+.big-toast { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; z-index: 30; background: rgba(20,33,26,.25); transition: opacity .4s; padding: 24px; }
+.big-toast.fade { opacity: 0; }
+.big-toast-card { background: #fff; border-radius: 22px; padding: 26px 28px; max-width: 340px; width: 100%; text-align: center; box-shadow: 0 18px 50px rgba(0,0,0,.25); }
+.big-toast-check, .placed-check { width: 64px; height: 64px; border-radius: 50%; background: #27BD5C; color: #fff; font-size: 34px; font-weight: 800; display: flex; align-items: center; justify-content: center; margin: 0 auto 12px; }
+.placed-check.no { background: #E0A43A; }
+.big-toast-title { font-size: 20px; font-weight: 800; }
+.big-toast-sub { margin-top: 6px; color: #5B6B62; font-size: 15px; }
+/* Centred pop-up (order placed) */
+.sheet.center { align-items: center; padding: 20px; }
+.sheet.center .panel { max-width: 460px; border-radius: 22px; padding-bottom: 24px; }
+.sheet.center .sheet-top::before { visibility: hidden; }
+.placed { text-align: center; padding: 4px 6px 0; }
+.placed h2 { margin: 4px 0 8px; font-size: 24px; }
+.placed p { margin: 0 0 12px; }
+.placed .btn { min-width: 160px; margin-top: 6px; }
+/* Past orders */
+.order-row { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; cursor: pointer; border: 1px solid rgba(0,0,0,.06); font: inherit; }
+.order-row-total { font-weight: 800; display: flex; align-items: center; gap: 8px; }
+.order-row .chev { font-size: 22px; color: #9AA8A0; }
+.od-line { display: flex; justify-content: space-between; gap: 12px; padding: 5px 0; border-bottom: 1px dashed rgba(0,0,0,.07); }
+.od-line:last-child { border-bottom: 0; }
+.od-line span { color: #5B6B62; }
+.od-line.total b { font-size: 17px; }
+.od-line .good { color: #15803D; }
+.subs-card { background: #FFF6E5; border: 1.5px solid #F2C46D; }
+.subs-card h3 { margin-top: 0; }
+.sub-row { padding: 8px 0; border-top: 1px solid rgba(201,138,20,.25); }
+.sub-arrow { color: #8A5A00; font-weight: 600; margin-top: 2px; }
+.subs-note { margin-top: 8px; background: #FFF6E5; border: 1px solid #F2C46D; border-radius: 10px; padding: 8px 10px; color: #6B4500; }
+.tag.sub { background: #FFF0D1; color: #8A5A00; }
+.od-aisle { padding-top: 10px; }
+.od-aisle-name { font-weight: 800; font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: #5B6B62; margin-bottom: 4px; }
+.od-item { display: flex; align-items: baseline; gap: 10px; padding: 6px 0; border-top: 1px solid rgba(0,0,0,.05); }
+.od-item:first-of-type { border-top: 0; }
+.od-qty { font-weight: 700; min-width: 30px; }
+.od-price { font-weight: 600; white-space: nowrap; }
+.od-meals { margin: 8px 0 0 18px; padding: 0; }
+.first-plan { margin-top: 8px; }
+.first-plan p { margin-top: 8px; }
+.subs-card summary { cursor: pointer; list-style: none; }
+.subs-card summary::-webkit-details-marker { display: none; }
+.subs-card[open] summary { margin-bottom: 6px; }
 
 </style>
 </head>
@@ -2017,6 +2060,16 @@ function toast(msg, undo) {
   document.body.append(t);
   setTimeout(() => t.remove(), undo ? 5000 : 2400);
 }
+// A big confirmation in the middle of the screen, for things worth noticing. Tap to close; it fades after a few seconds.
+function bigToast(title, sub, ms = 4500) {
+  document.querySelectorAll('.big-toast').forEach(el => el.remove());
+  const t = h('div', { class: 'big-toast', role: 'status', onclick: () => t.remove() },
+    h('div', { class: 'big-toast-card' }, h('div', { class: 'big-toast-check' }, '✓'), h('div', { class: 'big-toast-title' }, title), sub ? h('div', { class: 'big-toast-sub' }, sub) : null));
+  document.body.append(t);
+  setTimeout(() => { t.classList.add('fade'); setTimeout(() => t.remove(), 400); }, ms);
+}
+// A pop-up in the middle of the screen instead of sliding up from the bottom.
+function openCenter(...content) { document.querySelectorAll('.big-toast').forEach(el => el.remove()); const panel = openSheet(...content); const sh = document.getElementById('sheet'); if (sh) sh.classList.add('center'); return panel; }
 function hash(s) { let x = 0; for (const c of s) x = (x * 31 + c.charCodeAt(0)) | 0; return (Math.abs(x) % 1000) / 1000; }
 function seedKey() { return weekSeed() + '#' + (state.regen || 0); }
 function weekSeed() { const d = new Date(); const onejan = new Date(d.getFullYear(), 0, 1); return d.getFullYear() + '-' + Math.ceil(((d - onejan) / 864e5 + onejan.getDay() + 1) / 7); }
@@ -2826,6 +2879,10 @@ function renderProfile(main) {
         cur.value = nw.value = nw2.value = ''; toast('Password changed');
       } }, 'Change password')));
   }
+  const past = (state.orders || []).slice().reverse();
+  main.append(h('div', { class: 'card pf-card' }, h('h3', {}, '🧾 Past orders'),
+    h('p', { class: 'quiet' }, past.length ? past.length + ' order' + (past.length > 1 ? 's' : '') + '. Last one ' + fmtOrderDate(past[0].createdAt) + ', ' + money(orderTotal(past[0])) + '.' : 'Orders you place show up here with every item and any substitutions.'),
+    past.length ? h('button', { class: 'btn secondary', onclick: () => openPastOrders() }, 'View past orders') : null));
   main.append(
     brandCard(),
     h('h2', {}, 'Prices'),
@@ -3295,26 +3352,33 @@ async function sendOrder(rec) {
 }
 function placeOrder(L) {
   const rec = buildOrder(L);
-  state.orders = (state.orders || []).concat({ id: rec.id, createdAt: rec.createdAt, text: rec.orderBody, sent: false }).slice(-10);
+  state.orders = (state.orders || []).concat(orderSummaryRec(rec)).slice(-30);
   markOrdered(L);
+  document.querySelectorAll('.toast').forEach(el => el.remove());
   const mine = state.orders[state.orders.length - 1];
   sendOrder(rec).then(ok => {
     mine.sent = ok; save();
-    if (ok) toast('Order ' + rec.id + ' sent');
     openOrderSent(rec, ok);
   });
 }
 function openOrderSent(rec, ok) {
-  const box = h('textarea', { class: 'copy', readonly: true }, rec.orderBody);
-  openSheet(h('h2', {}, ok ? '✅ Test order placed' : 'Test order not sent'),
-    h('p', { class: 'quiet' }, ok
+  openCenter(h('div', { class: 'placed' },
+    h('div', { class: 'placed-check' + (ok ? '' : ' no') }, ok ? '✓' : '!'),
+    h('h2', {}, ok ? 'Test order placed' : 'Test order not sent'),
+    h('p', {}, ok
       ? 'Test order ' + rec.id + ' was placed successfully. Orders aren’t being accepted at this time, so nothing will be bought or delivered.'
       : cloudOn() ? 'The test order couldn’t be saved just now (check your connection). Orders aren’t being accepted at this time, so nothing will be bought.'
         : 'You’re testing without an account, so the test order wasn’t saved. Orders aren’t being accepted at this time.'),
-    h('div', { class: 'row wrap', style: 'margin:10px 0' },
-      h('button', { class: 'btn', onclick: async () => { try { await navigator.clipboard.writeText(rec.orderBody); toast('Order copied'); } catch (e) { box.select(); toast('Select the text and copy it'); } } }, ok ? 'Copy order' : 'Copy order'),
-      h('button', { class: 'btn secondary', onclick: () => closeSheet() }, 'Done')),
-    box);
+    h('p', { class: 'quiet' }, 'Your groceries were added to your pantry and this week’s meals are on the Cook tab. You can see this order any time under Profile → Past orders.'),
+    h('button', { class: 'btn', onclick: () => closeSheet() }, 'Done')));
+}
+// What we keep of each order so it can be shown later in Past orders.
+function orderSummaryRec(rec) {
+  return { id: rec.id, createdAt: rec.createdAt, sent: false, store: rec.store && rec.store.address,
+    fulfilment: { method: rec.fulfilment.method, date: rec.fulfilment.date, timeslot: rec.fulfilment.timeslot, summary: rec.fulfilment.summary, feeNote: rec.fulfilment.feeNote },
+    totals: { groceries: rec.totals.groceries, fee: rec.totals.fee, estimatedTotal: rec.totals.estimatedTotal, saved: rec.totals.saved, itemCount: rec.totals.itemCount },
+    meals: rec.meals || [],
+    items: rec.items.map(i => ({ name: i.name, qty: i.qty, lineTotal: i.lineTotal, onSale: !!i.onSale, aisle: i.aisle || '', source: i.source, sub: i.preferredSubstitute ? i.preferredSubstitute.name : '' })) };
 }
 function tryPlaceOrder(L) {
   if (unmarked().length) { openWrap(); return; }
@@ -3563,7 +3627,7 @@ function openWrap(after) {
     if (after) after();
   };
   // Skipping the review counts every meal as cooked, so their food comes out of the pantry.
-  const later = () => { for (const m of meals) cookMeal(m); state.wrapAsked = planSig(); save(); closeSheet(); render(); toast('All counted as made. Pantry updated.'); if (after) after(); };
+  const later = () => { for (const m of meals) cookMeal(m); state.wrapAsked = planSig(); save(); closeSheet(); render(); bigToast('All meals counted as made', 'Their ingredients came out of your pantry.'); if (after) after(); };
   const actions = () => h('div', { style: 'margin:12px 0' },
     h('div', { class: 'row' }, h('button', { class: 'btn accent', onclick: confirm }, 'Confirm'), h('button', { class: 'btn secondary', onclick: later }, 'Skip')),
     h('p', { class: 'quiet', style: 'margin-top:6px' }, 'Skip counts every meal as made, so their ingredients come out of your pantry and none carry over.'));
@@ -4014,7 +4078,10 @@ function renderSetup(main) {
         : 'Brands like Kraft, Dairyland, Catelli and Heinz where they’re sold. Usually costs more.') ,
       h('p', { class: 'quiet' }, 'Fresh fruit and vegetables aren’t affected. You can still pick a specific product with “Other brands” on the Cart tab.'),
       h('p', { class: 'quiet' }, 'Your weekly cost comes from these two settings plus how many meals you plan and how many people eat each one.')),
-    state.setupDone && state.plan.length ? h('button', { class: 'btn secondary', onclick: () => { buildPlan(); save(); tab = 'plan'; render(); toast('Plan rebuilt with your household settings'); } }, 'Rebuild my plan with these settings') : null);
+    !state.setupDone
+      ? h('div', { class: 'first-plan' }, h('button', { class: 'btn', onclick: () => { goTab('pantry'); toast('Next, add what you already have. Your plan uses it.'); } }, 'Build my first plan'),
+          h('p', { class: 'quiet' }, 'First you’ll add what’s already in your pantry, so your plan uses it up and your cart only has what you need.'))
+      : state.plan.length ? h('button', { class: 'btn secondary', onclick: () => { buildPlan(); save(); tab = 'plan'; render(); bigToast('Plan rebuilt', 'Using your latest household settings.'); } }, 'Rebuild my plan with these settings') : null);
 }
 
 // A list of foods the household names: type, pick a suggestion (or press Enter), remove with ✕.
@@ -4315,6 +4382,61 @@ function storeLink(p) {
   return 'https://www.saveonfoods.com/sm/pickup/rsid/5533/results?q=' + encodeURIComponent(q);
 }
 
+// ---------- past orders ----------
+const fmtOrderDate = iso => iso ? new Date(iso).toLocaleDateString('en-CA', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }) : '';
+const orderTotal = o => o.totals ? (o.totals.estimatedTotal != null ? o.totals.estimatedTotal : o.totals.groceries) : null;
+function openPastOrders() {
+  const list = (state.orders || []).slice().reverse();
+  openSheet(h('h2', {}, 'Past orders'),
+    h('p', { class: 'quiet' }, 'Tap an order to see everything in it.'),
+    ...list.map(o => h('button', { class: 'card order-row', onclick: () => openPastOrder(o) },
+      h('div', { class: 'grow' }, h('b', {}, fmtOrderDate(o.createdAt)),
+        h('div', { class: 'quiet' }, (o.fulfilment ? (o.fulfilment.method === 'delivery' ? 'Delivery' : o.fulfilment.method === 'pickup' ? 'Pickup' : 'In store') + ' · ' : '') + (o.totals ? o.totals.itemCount + ' items · ' : '') + o.id)),
+      h('div', { class: 'order-row-total' }, orderTotal(o) != null ? money(orderTotal(o)) : '', h('span', { class: 'chev' }, '›')))));
+}
+function openPastOrder(o) {
+  const status = h('div', {});
+  const f = o.fulfilment || {}, t = o.totals || {};
+  const items = o.items || [];
+  const subs = items.filter(i => i.sub);
+  const byAisle = {};
+  for (const i of items) (byAisle[i.aisle || 'Other'] = byAisle[i.aisle || 'Other'] || []).push(i);
+  openSheet(h('h2', {}, 'Order ' + o.id),
+    h('div', { class: 'card' },
+      h('div', { class: 'od-line' }, h('span', {}, 'Placed'), h('b', {}, fmtOrderDate(o.createdAt))),
+      f.summary ? h('div', { class: 'od-line' }, h('span', {}, f.method === 'delivery' ? 'Delivery' : 'Pickup'), h('b', {}, f.summary)) : null,
+      o.store && !(f.summary || '').includes(o.store.split(',')[0]) ? h('div', { class: 'od-line' }, h('span', {}, 'Store'), h('b', {}, o.store)) : null,
+      t.groceries != null ? h('div', { class: 'od-line' }, h('span', {}, 'Groceries'), h('b', {}, money(t.groceries))) : null,
+      f.feeNote ? h('div', { class: 'od-line' }, h('span', {}, 'Fee'), h('b', {}, f.feeNote)) : null,
+      t.estimatedTotal != null ? h('div', { class: 'od-line total' }, h('span', {}, 'Estimated total'), h('b', {}, money(t.estimatedTotal))) : null,
+      t.saved ? h('div', { class: 'od-line' }, h('span', {}, 'Saved vs regular prices'), h('b', { class: 'good' }, money(t.saved))) : null,
+      status),
+    subs.length ? h('details', { class: 'card subs-card' },
+      h('summary', {}, h('b', {}, '🔁 Substitutes ready for ' + subs.length + ' item' + (subs.length > 1 ? 's' : '')), h('span', { class: 'quiet' }, ' · tap to see')),
+      h('p', { class: 'quiet' }, 'If one of these is out of stock, the shopper swaps in the product shown. Each was picked to fit your allergies and food preferences. Swaps that were actually made show at the top of this order once it’s filled.'),
+      ...subs.map(i => h('div', { class: 'sub-row' }, h('div', {}, h('b', {}, i.name)), h('div', { class: 'sub-arrow' }, '→ ' + i.sub)))) : null,
+    o.meals && o.meals.length ? h('details', { class: 'card' }, h('summary', {}, h('b', {}, o.meals.length + ' meals planned')), h('ul', { class: 'od-meals' }, ...o.meals.map(m => h('li', {}, m)))) : null,
+    items.length ? h('h3', {}, 'Items (' + items.length + ')') : h('p', { class: 'quiet' }, 'This order was placed before item details were saved.'),
+    ...Object.keys(byAisle).sort().map(a => h('div', { class: 'card od-aisle' }, h('div', { class: 'od-aisle-name' }, a),
+      ...byAisle[a].map(i => h('div', { class: 'od-item' },
+        h('span', { class: 'od-qty' }, i.qty + ' ×'),
+        h('span', { class: 'grow' }, i.name, i.onSale ? h('span', { class: 'tag sale' }, 'Sale') : null, i.sub ? h('span', { class: 'tag sub' }, '🔁 Sub ready') : null),
+        h('span', { class: 'od-price' }, money(i.lineTotal)))))),
+    h('button', { class: 'btn secondary', style: 'margin-top:12px', onclick: () => openPastOrders() }, '← All orders'));
+  // What happened to the order since (from the order database), e.g. Save-On's real total and any swaps made.
+  if (cloudOn()) firebase().then(async fb => {
+    if (!fb || !fb.auth.currentUser) return;
+    try {
+      const d = await fb.getDoc(fb.doc(fb.db, 'orders', o.id));
+      if (!d.exists()) return;
+      const r = d.data();
+      const label = { new: 'Test order placed (not being filled yet)', filling: 'Being added to a Save-On cart', 'cart-ready': 'In the Save-On cart, waiting for payment', 'needs-attention': 'Needs attention', placed: 'Placed with Save-On-Foods' }[r.status] || r.status;
+      status.replaceChildren(h('div', { class: 'od-line' }, h('span', {}, 'Status'), h('b', {}, label)),
+        r.statusNote && r.status !== 'new' ? h('div', { class: 'subs-note' }, r.statusNote) : null);
+    } catch (e) { /* offline: show what we have */ }
+  });
+}
+
 // ---------- cook this week ----------
 // The latest order, with what came back from ordering (status, the real fee, Save-On's total).
 function lastOrderCard() {
@@ -4339,7 +4461,7 @@ function lastOrderCard() {
   return card;
 }
 function renderCook(main) {
-  main.append(h('h2', {}, 'Cook this week'), lastOrderCard());
+  main.append(h('h2', {}, 'Cook this week'));
   const c = state.cooking;
   if (!c || !c.meals.length) {
     main.append(h('p', { class: 'muted' }, 'Once you place an order from the Cart tab, your meals show up here with step-by-step instructions.'));
