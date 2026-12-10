@@ -594,6 +594,16 @@ nav.tabs button span { white-space: nowrap; }
 .od-test { margin-top: 8px; font-size: 13.5px; color: #5B6B62; }
 .od-item.subbed { background: #FFF6E5; margin: 0 -10px; padding: 6px 10px; border-radius: 8px; }
 
+/* Plan tab: meals per type and people per meal */
+.type-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 22px 0 8px; }
+.type-head h2 { margin: 0; }
+.type-n { min-width: 64px !important; white-space: nowrap; }
+.type-empty { margin-top: 0; }
+.counter button:disabled { opacity: .35; cursor: default; }
+.counter.people { margin-top: 8px; gap: 6px; }
+.counter.people button { width: 30px; height: 30px; }
+.counter.people span { min-width: 66px; white-space: nowrap; }
+
 </style>
 </head>
 <body>
@@ -2327,13 +2337,7 @@ function buildPlan(opts = {}) {
     const pool = RECIPES.filter(r => r.type === type && allowed(r));
     const used = new Set(plan.filter(m => m.type === type).map(m => m.rid));
     while (need > 0 && pool.length) {
-      const chosen = plan.map(m => RMAP[m.rid]);
-      let fresh = pool.filter(r => !used.has(r.id) && !avoid.has(r.id) && !avoidR.some(a => isVariant(r, a)) && !tooSimilar(r, chosen));
-      if (!fresh.length) fresh = pool.filter(r => !used.has(r.id) && !tooSimilar(r, chosen));
-      if (!fresh.length) fresh = pool.filter(r => !used.has(r.id));
-      if (!fresh.length) fresh = pool; // allow repeats only when the pool is tiny
-      let pick = null, best = -Infinity;
-      for (const r of fresh) { const v = scoreRecipe(r, remaining, usedPids, soon, ctx).s; if (v > best) { best = v; pick = r; } }
+      const pick = bestNext(pool, used, avoid, avoidR, plan.map(m => RMAP[m.rid]), remaining, usedPids, soon, ctx);
       plan.push({ rid: pick.id, type, locked: false, id: Math.random().toString(36).slice(2) });
       used.add(pick.id);
       consume(pick, remaining, usedPids);
@@ -2344,6 +2348,47 @@ function buildPlan(opts = {}) {
   const order = { breakfast: 0, lunch: 1, supper: 2 };
   plan.sort((a, b) => order[a.type] - order[b.type]);
   state.plan = plan;
+}
+// The best next recipe from a pool, given what the plan already holds.
+function bestNext(pool, used, avoid, avoidR, chosen, remaining, usedPids, soon, ctx) {
+  let fresh = pool.filter(r => !used.has(r.id) && !avoid.has(r.id) && !avoidR.some(a => isVariant(r, a)) && !tooSimilar(r, chosen));
+  if (!fresh.length) fresh = pool.filter(r => !used.has(r.id) && !tooSimilar(r, chosen));
+  if (!fresh.length) fresh = pool.filter(r => !used.has(r.id));
+  if (!fresh.length) fresh = pool; // allow repeats only when the pool is tiny
+  let pick = null, best = -Infinity;
+  for (const r of fresh) { const v = scoreRecipe(r, remaining, usedPids, soon, ctx).s; if (v > best) { best = v; pick = r; } }
+  return pick;
+}
+// Plan tab: add one more meal of a type, picked the same way as the plan, without touching the other meals.
+const MAX_MEALS = 14;
+function addAutoMeal(type) {
+  const pool = RECIPES.filter(r => r.type === type && allowed(r));
+  if (!pool.length) return null;
+  const remaining = availableTotals(), soon = soonIds(), usedPids = new Set();
+  const ctx = { mains: new Map(), kinds: new Map() };
+  const chosen = state.plan.map(m => RMAP[m.rid]).filter(Boolean);
+  for (const r of chosen) { consume(r, remaining, usedPids); ctx.mains.set(mainOf(r), (ctx.mains.get(mainOf(r)) || 0) + 1); ctx.kinds.set(kindOf(r), (ctx.kinds.get(kindOf(r)) || 0) + 1); }
+  const avoid = new Set(((state.cooking && state.cooking.meals) || []).map(m => m.rid)); // not the same meals as the last order
+  const pick = bestNext(pool, new Set(chosen.map(r => r.id)), avoid, [], chosen, remaining, usedPids, soon, ctx);
+  state.plan.push({ rid: pick.id, type, locked: false, id: Math.random().toString(36).slice(2) });
+  const order = { breakfast: 0, lunch: 1, supper: 2 };
+  state.plan.sort((a, b) => order[a.type] - order[b.type]);
+  return pick;
+}
+// Plan tab: one fewer meal of a type. Takes off the last meal you haven't locked or carried over, else the last one.
+function removeOneMeal(type) {
+  const same = state.plan.filter(m => m.type === type);
+  const out = same.filter(m => !m.locked && !m.carried).pop() || same[same.length - 1];
+  if (out) state.plan = state.plan.filter(m => m !== out);
+  return out;
+}
+// The meal counts follow the plan, so Regenerate keeps the number of meals you set here.
+const syncCount = type => { state.household.counts[type] = state.plan.filter(m => m.type === type).length; };
+// How many people one meal feeds. The household number is the default; any other number is kept on the meal.
+function setMealPeople(m, n) {
+  n = Math.max(1, Math.min(20, n));
+  if (n === state.household.people[m.type]) delete m.people; else m.people = n;
+  m.locked = true; // a meal you've sized yourself stays when you regenerate
 }
 function consume(r, remaining, usedPids) {
   // Uses pantry first. When a meal needs a new package, what's left of it stays available
@@ -2922,8 +2967,14 @@ function renderPlan(main) {
   const soon = soonIds();
   for (const [type, label] of TYPES) {
     const meals = state.plan.filter(m => m.type === type);
-    if (!meals.length) continue;
-    main.append(h('h2', {}, label + ' · ' + meals.length + ' (' + hh.people[type] + ' people)'));
+    const one = type, n = meals.length;
+    main.append(h('div', { class: 'type-head' },
+      h('h2', {}, label),
+      h('div', { class: 'counter', role: 'group', 'aria-label': label + ' this week' },
+        h('button', { 'aria-label': 'One fewer ' + one, disabled: n === 0 ? '' : null, onclick: () => { const out = removeOneMeal(type); syncCount(type); save(); render(); if (out) toast('Removed ' + RMAP[out.rid].name); } }, '−'),
+        h('span', { class: 'type-n' }, n + (n === 1 ? ' meal' : ' meals')),
+        h('button', { 'aria-label': 'One more ' + one, disabled: n >= MAX_MEALS ? '' : null, onclick: () => { const r = addAutoMeal(type); if (!r) { toast('No ' + one + ' recipes fit your settings'); return; } syncCount(type); save(); render(); toast('Added ' + r.name); } }, '+'))));
+    if (!n) main.append(h('p', { class: 'quiet type-empty' }, 'No ' + label.toLowerCase() + ' this week. Tap + to add one.'));
     for (const m of meals) {
       const r = RMAP[m.rid];
       const usesSoon = r.ing.some(([pid]) => soon.has(pid));
@@ -2932,11 +2983,15 @@ function renderPlan(main) {
         recipeArt(r, 'thumb', () => openCook(m)),
         h('div', { class: 'grow' },
           h('h3', { onclick: () => openCook(m) }, r.name),
-          h('div', {}, h('span', { class: 'tag' }, r.time + ' min'), h('span', { class: 'tag' }, '≈ ' + money(mealCost(r) * peopleOf(m) / state.household.people[r.type])), m.people ? h('span', { class: 'tag' }, 'Serves ' + m.people) : null,
+          h('div', {}, h('span', { class: 'tag' }, r.time + ' min'), h('span', { class: 'tag' }, '≈ ' + money(mealCost(r) * peopleOf(m) / state.household.people[r.type])), 
             usesSoon ? h('span', { class: 'tag warn' }, 'Uses food going off') : null,
             onSale ? h('span', { class: 'tag sale' }, 'On sale') : null,
             m.carried ? h('span', { class: 'tag sale' }, '♻️ From last week · uses food you have') : m.locked ? h('span', { class: 'tag lock' }, 'Locked') : null,
-            state.ratings[r.id] > 0 ? h('span', { class: 'tag' }, '👍 Family favourite') : null)),
+            state.ratings[r.id] > 0 ? h('span', { class: 'tag' }, '👍 Family favourite') : null),
+          h('div', { class: 'counter people' },
+            h('button', { 'aria-label': 'One fewer person', disabled: peopleOf(m) <= 1 ? '' : null, onclick: () => { const wasLocked = m.locked; setMealPeople(m, peopleOf(m) - 1); save(); render(); if (!wasLocked) toast('Locked so Regenerate keeps it'); } }, '−'),
+            h('span', {}, peopleOf(m) + (peopleOf(m) === 1 ? ' person' : ' people')),
+            h('button', { 'aria-label': 'One more person', disabled: peopleOf(m) >= 20 ? '' : null, onclick: () => { const wasLocked = m.locked; setMealPeople(m, peopleOf(m) + 1); save(); render(); if (!wasLocked) toast('Locked so Regenerate keeps it'); } }, '+'))),
         h('div', { class: 'row' },
           h('button', { class: 'btn small lockbtn ' + (m.locked ? 'on' : 'secondary'), title: m.locked ? 'Locked: kept when you regenerate. Tap to unlock.' : 'Unlocked: tap to keep this meal when you regenerate', 'aria-label': m.locked ? 'Unlock meal' : 'Lock meal', 'aria-pressed': m.locked ? 'true' : 'false', onclick: () => { m.locked = !m.locked; save(); render(); } }, svg(m.locked ? LOCK_CLOSED : LOCK_OPEN, 'lockico')),
           h('button', { class: 'btn small secondary', onclick: () => openSwap(m) }, 'Swap'),
@@ -3176,7 +3231,20 @@ function renderList(main) {
         h('div', { class: 'quiet' }, inc.length + ' item' + (inc.length === 1 ? '' : 's') + ' · ' + money(listTotal()) + '. Things you marked empty, staples that ran out and anything you added are included automatically. Tap Review to untick what you don’t need this time.')),
       h('button', { class: 'btn small', onclick: openRestock }, 'Review')));
   } else main.append(h('p', {}, groceryButton()));
-  main.append(extrasSection(), pantryWinCard(L), h('h2', {}, 'For your meals'),
+  // Select all / Unselect all for the meal items. Items moved to your pantry stay there.
+  const mealRows = L.rows.filter(r => (r.planPacks > 0 || r.changed) && !r.have);
+  const allOn = mealRows.length > 0 && mealRows.every(r => !r.off);
+  const setAll = on => {
+    const it = listAdj();
+    for (const r of mealRows) {
+      if (on && r.off) { const v = r.was != null && r.was > 0 && r.was !== r.planPacks ? { packs: r.was } : null; if (v) it[r.p.id] = v; else delete it[r.p.id]; }
+      if (!on && !r.off) it[r.p.id] = { off: true, was: r.packs };
+    }
+    save(); render(); toast(on ? 'All meal items are back in this order' : 'All meal items taken out of this order');
+  };
+  main.append(extrasSection(), pantryWinCard(L),
+    h('div', { class: 'type-head' }, h('h2', {}, 'For your meals'),
+      mealRows.length ? h('button', { class: 'btn small secondary', onclick: () => setAll(!allOn) }, allOn ? 'Unselect all' : 'Select all') : null),
     h('p', { class: 'quiet have-hint' }, 'Already have something? Tap ', h('span', { class: 'have-btn inline' }, svg(HAVE_ICON, 'ico')), ' to take it off this order and add it to your pantry. Tap it again, or tick the item, to put it back.'));
   let aisle = '';
   const t = h('div', { class: 'order-list' });
