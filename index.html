@@ -3249,9 +3249,10 @@ function markOrdered(L) {
   state.groceryList = state.groceryList.filter(g => !listed.includes(g) && !g.have); // ordered items, and ones moved to the pantry, leave the list
   for (const g of state.groceryList) g.skip = false; // unticked ones come back ticked next time
   const fulfil = orderSummary();
+  const groceriesDay = state.order.method !== 'store' && state.order.date ? state.order.date : today(); // the plan's week starts when the food arrives
   state.order.date = ''; state.order.window = ''; // keep pickup/delivery choice and address for next week
   state.history.push({ date: today(), fulfil, cost: L.cost + ex, saved: L.saved, salePart: L.salePart, pantryPart: L.pantryPart, shelfPart: L.shelfPart, reused: L.carriedValue, meals: state.plan.length, freshItems: L.rows.filter(r => r.fresh && r.pantrySave > 0.005).map(r => [r.p.id, Math.round(r.pantrySave * 100) / 100]) });
-  state.cooking = { date: today(), meals: state.plan.map(m => ({ rid: m.rid, type: m.type, done: false })) };
+  state.cooking = { date: today(), start: groceriesDay, meals: state.plan.map(m => ({ rid: m.rid, type: m.type, done: false })) };
   state.plan = []; state.restockAsked = ''; state.listAdj = null;
   save(); tab = 'cook'; render();
   toast('Order recorded and added to your pantry' + (assumed ? '. Last week’s ' + assumed + ' unmarked meals counted as cooked.' : '.'));
@@ -3601,6 +3602,19 @@ function fulfilFee() {
 // Today in the shopper's own time zone (not UTC), as YYYY-MM-DD.
 const localISO = d => { const z = new Date(d.getTime() - d.getTimezoneOffset() * 60000); return z.toISOString().slice(0, 10); };
 function nextDays(n) { const out = []; const d = new Date(); for (let i = 1; i <= n; i++) { const x = new Date(d); x.setDate(d.getDate() + i); out.push(x); } return out; }
+// The week the meal plan covers: 7 days from the day the groceries arrive (the chosen pickup/delivery day),
+// or from today while no day is picked. After ordering, the week of the meals being cooked.
+function planStart() {
+  const t = today();
+  if (state.plan.length) return state.order && state.order.date && state.order.date >= t ? state.order.date : t;
+  if (state.cooking) return state.cooking.start || state.cooking.date || t;
+  return t;
+}
+function planWeekLabel() {
+  const a = new Date(planStart() + 'T12:00:00'), b = new Date(a); b.setDate(b.getDate() + 6);
+  const m = d => d.toLocaleDateString('en-CA', { month: 'short' }), day = d => d.getDate();
+  return 'Plan: ' + m(a) + ' ' + day(a) + ' – ' + (m(b) === m(a) ? '' : m(b) + ' ') + day(b);
+}
 // The day this week's Save-On flyer (and our prices) started, e.g. "Dec 3".
 function flyerDay() { return new Date((typeof FLYER_DATE === 'string' ? FLYER_DATE : today()) + 'T12:00:00').toLocaleDateString('en-CA', { month: 'short', day: 'numeric' }); }
 const fmtDay = iso => new Date(iso + 'T12:00:00').toLocaleDateString('en-CA', { weekday: 'short', month: 'short', day: 'numeric' });
@@ -4090,14 +4104,14 @@ function applyBrand() {
 function brandHeader() {
   const b = state.brand || {};
   applyBrand();
-  if (!b.on) return h('header', { class: 'top' }, h('h1', { 'aria-label': 'Plan 2 Plate' }, p2pLogo()), h('span', { class: 'week' }, 'Week of ' + flyerDay()));
+  if (!b.on) return h('header', { class: 'top' }, h('h1', { 'aria-label': 'Plan 2 Plate' }, p2pLogo()), h('span', { class: 'week' }, planWeekLabel()));
   const logo = getLogo();
   // Phone: store logo and week on one line, the planner's name underneath. Computer: all on one line.
   return h('header', { class: 'top branded' + (logo ? '' : ' no-logo') },
     logo ? h('img', { class: 'logo bh-logo', src: logo, alt: (b.name || 'Grocer') + ' logo' }) : null,
     h('div', { class: 'bh-text' }, h('h1', {}, b.name ? b.name + ' Meal Planner' : 'Plan 2 Plate'),
       h('span', { class: 'brandname' }, svg(P2P_MARK_SVG.replace(/ width="[\d.]+" height="[\d.]+"/, ''), 'mini-mark'), 'Powered by Plan 2 Plate')),
-    h('span', { class: 'week' }, 'Week of ' + flyerDay()));
+    h('span', { class: 'week' }, planWeekLabel()));
 }
 function brandCard() {
   const b = state.brand;
