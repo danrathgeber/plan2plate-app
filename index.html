@@ -4489,6 +4489,8 @@ function applyBrand() {
     st.setProperty('--brand', b.primary); st.setProperty('--brand-dark', dark); st.setProperty('--brand-deep', shade(b.primary, -0.55));
     st.setProperty('--brand-tint', shade(b.primary, 0.9)); st.setProperty('--brand-line', shade(b.primary, 0.7)); st.setProperty('--sage', shade(b.primary, 0.88));
   } else KEYS.forEach(k => st.removeProperty(k));
+  // The phone's own top bar (and the installed app's frame) follows the same colour.
+  const tc = document.querySelector('meta[name="theme-color"]'); if (tc) tc.setAttribute('content', b.on ? b.primary : '#27BD5C');
 }
 function brandHeader() {
   const b = state.brand || {};
