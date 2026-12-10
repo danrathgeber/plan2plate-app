@@ -3078,7 +3078,7 @@ function getDb() {
 }
 const searchUrl = name => 'https://www.saveonfoods.com/sm/pickup/rsid/5545/results?q=' + encodeURIComponent(name.replace(/^[^-]+ - /, '').replace(/\s*[,(].*$/, ''));
 function buildOrder(L) {
-  const o = state.order, w = WINDOWS.find(x => x[0] === o.window);
+  const o = state.order, w = slotOf(o);
   const id = 'P2P-' + localISO(new Date()).replace(/-/g, '') + '-' + Math.random().toString(36).slice(2, 6).toUpperCase();
   const line = (name, sku, qty, price, sale, source, extra) => {
     const each = sale != null && sale < price ? sale : price;
@@ -3090,18 +3090,18 @@ function buildOrder(L) {
   for (const e of orderExtras()) items.push(line(e.name, e.sku, e.qty, e.price, e.sale, e.reason ? 'grocery list' : 'added item', { allowSubstitutes: true, preferredSubstitute: substituteFor(e.sku, e.name, e.pid) }));
   const total = items.reduce((t, x) => t + x.lineTotal, 0);
   const fee = fulfilFee();
-  const fulfilment = { method: o.method, date: o.date, timeslot: w ? w[1] : '', store: STORE_ADDR, summary: orderSummary(), fee: fee.amount, feeNote: fee.label };
+  const fulfilment = { method: o.method, date: o.date, timeslot: w ? w[1] : '', store: o.method === 'delivery' ? DELIVERY_STORE.name + ', ' + DELIVERY_STORE.address : STORE_ADDR, summary: orderSummary(), fee: fee.amount, feeNote: fee.label };
   if (o.method === 'delivery') fulfilment.address = Object.assign({}, o.address, { phone: fmtPhone(o.address.phone) });
   const rec = {
     id, status: 'new', createdAt: new Date().toISOString(),
     customer: Object.assign(session && !session.guest ? { name: session.name, email: session.email } : { name: 'Test user (skipped login)' }, state.rewards ? { moreRewards: state.rewards } : {}),
-    store: { name: 'Save-On-Foods Brighton', address: STORE_ADDR, website: 'https://www.saveonfoods.com', storeId: '5545' },
+    store: o.method === 'delivery' ? { name: DELIVERY_STORE.name, address: DELIVERY_STORE.name + ', ' + DELIVERY_STORE.address, website: 'https://www.saveonfoods.com', storeId: DELIVERY_STORE.storeId } : { name: 'Save-On-Foods Brighton', address: STORE_ADDR, website: 'https://www.saveonfoods.com', storeId: '5545' },
     fulfilment, items,
     totals: { itemCount: items.length, units: items.reduce((t, x) => t + x.qty, 0), groceries: Math.round(total * 100) / 100, fee: fee.amount, estimatedTotal: Math.round((total + (fee.amount || 0) * 1.05) * 100) / 100, saved: Math.round(L.saved * 100) / 100,
       note: 'Estimate. Save-On charges prices in effect on the pickup or delivery day, and weighed items by actual weight.' },
     meals: state.plan.map(m => RMAP[m.rid] ? RMAP[m.rid].name : m.rid),
     instructions: [
-      'Open saveonfoods.com and make sure the store is Save-On-Foods Brighton (store 5545).',
+      o.method === 'delivery' ? 'Open saveonfoods.com in Delivery mode to the customer’s address; Save-On delivers to Brighton from Save-On-Foods Cumberland (store 5533).' : 'Open saveonfoods.com in Pickup mode and make sure the store is Save-On-Foods Brighton (store 5545).',
       'Make sure the user is signed in to their Save-On-Foods account' + (state.rewards ? ' and More Rewards card ' + state.rewards + ' is linked.' : '.'),
       'For each item, search the name (or open searchUrl), match the SKU when shown, and add qty to the cart.',
       'Allow substitutions on every item. Where preferredSubstitute is given, set it as the Preferred Substitute; otherwise choose Shopper’s Choice.',
@@ -3511,20 +3511,23 @@ const WINDOWS = Array.from({ length: 12 }, (_, i) => { const a = 8 + i; return [
 const MIN_ORDER = 40; // Save-On-Foods online minimum, before fees and taxes
 const isWeekend = iso => { const d = new Date(iso + 'T12:00:00').getDay(); return d === 0 || d === 6; };
 // Pickup: $1.95 weekdays, $2.95 weekends, plus GST. Delivery fees vary by timeslot (shown at Save-On checkout).
-// Save-On delivery fees by timeslot (weekday / weekend, keyed like WINDOWS: h8 = 8–9 am). Save-On doesn't publish
-// them; fill these in from its timeslot picker. Until a slot has a fee, the app shows the usual range as an estimate.
-const DELIVERY_FEES = { weekday: {}, weekend: {} };
-const DELIVERY_RANGE = [4.95, 9.95];
-function deliveryFee(date, win) {
-  const t = DELIVERY_FEES[date && isWeekend(date) ? 'weekend' : 'weekday'];
-  return t && win && t[win] != null ? t[win] : null;
-}
+// Save-On delivery to Brighton comes from the Cumberland store. Its timeslots and fees (same every day),
+// read from Save-On's delivery timeslot picker on Dec 9, 2026: two wide windows at $4.95, two-hour windows at $9.95.
+const DELIVERY_STORE = { name: 'Save-On-Foods Cumberland', address: '1503 8th St E, Saskatoon', storeId: '5533' };
+const DELIVERY_SLOTS = [
+  ['d7-14', '7 am – 2 pm', 'Wide window', 4.95], ['d15-22', '3 pm – 10 pm', 'Wide window', 4.95],
+  ['d7-9', '7 – 9 am', 'Two-hour window', 9.95], ['d9-11', '9 – 11 am', 'Two-hour window', 9.95], ['d10-12', '10 am – 12 pm', 'Two-hour window', 9.95],
+  ['d12-14', '12 – 2 pm', 'Two-hour window', 9.95], ['d15-17', '3 – 5 pm', 'Two-hour window', 9.95], ['d17-19', '5 – 7 pm', 'Two-hour window', 9.95],
+  ['d20-22', '8 – 10 pm', 'Two-hour window', 9.95],
+];
+const slotsFor = method => method === 'delivery' ? DELIVERY_SLOTS : WINDOWS;
+const slotOf = o => slotsFor(o.method).find(x => x[0] === o.window);
 function fulfilFee() {
   const o = state.order;
   if (o.method === 'delivery') {
-    const exact = deliveryFee(o.date, o.window);
-    if (exact != null) return { amount: exact, label: 'Delivery fee ' + money(exact) + ' + GST for this timeslot' };
-    return { amount: null, estimate: DELIVERY_RANGE, label: 'Delivery fee about ' + money(DELIVERY_RANGE[0]) + '–' + money(DELIVERY_RANGE[1]) + ' + GST, depending on the timeslot (estimate). You see the exact fee before you pay' };
+    const sl = slotOf(o);
+    if (sl) return { amount: sl[3], label: 'Delivery fee ' + money(sl[3]) + ' + GST for ' + sl[1] };
+    return { amount: null, label: 'Delivery fee $4.95 + GST for a wide window, or $9.95 + GST for a two-hour window' };
   }
   const amt = o.date && isWeekend(o.date) ? 2.95 : 1.95;
   return { amount: amt, label: 'Pickup fee ' + money(amt) + ' + GST' + (o.date ? '' : ' ($2.95 on weekends)') };
@@ -3541,7 +3544,7 @@ const fmtPhone = v => { const d = cleanPhone(v); return d.length === 10 ? '(' + 
 function orderProblem() {
   const o = state.order;
   if (!o.date) return 'Choose a ' + (o.method === 'delivery' ? 'delivery' : 'pickup') + ' date';
-  if (!o.window || !WINDOWS.some(w => w[0] === o.window)) return 'Choose a timeslot';
+  if (!slotOf(o)) return 'Choose a timeslot';
   if (o.method === 'delivery') {
     if (!o.address.street.trim()) return 'Enter your delivery address';
     if (!POSTAL.test(o.address.postal.trim())) return 'Enter a valid postal code (e.g. S7V 1A1)';
@@ -3550,7 +3553,7 @@ function orderProblem() {
   return null;
 }
 function orderSummary() {
-  const o = state.order, w = WINDOWS.find(x => x[0] === o.window);
+  const o = state.order, w = slotOf(o);
   const when = (o.date ? fmtDay(o.date) : 'date not set') + (w ? ', ' + w[1] : '');
   if (o.method === 'delivery') {
     const a = o.address;
@@ -3715,15 +3718,16 @@ function orderSection() {
         h('label', { class: 'field' }, 'City', h('input', { type: 'text', autocomplete: 'address-level2', value: a.city, onchange: setv(a, 'city') })),
         h('label', { class: 'field' }, 'Phone number for the driver', h('input', { type: 'tel', autocomplete: 'tel', inputmode: 'tel', value: fmtPhone(a.phone), placeholder: '(306) 555-1234', onchange: e => { if (e.target.value && !phoneOk(e.target.value)) { toast('Enter a 10-digit phone number'); return; } a.phone = cleanPhone(e.target.value); e.target.value = fmtPhone(a.phone); save(); summary.textContent = orderSummary(); } })),
         h('label', { class: 'field' }, 'Delivery notes (optional)', h('input', { type: 'text', value: a.notes, placeholder: 'Side door, buzz 12, leave on porch…', onchange: setv(a, 'notes') })),
-        h('p', { class: 'quiet' }, 'Save-On checks that your postal code is in its delivery area. Use the delivery notes to say where to leave your order, e.g. “Leave at front door”.')),
+        h('p', { class: 'quiet' }, 'Save-On delivers to Brighton from its Cumberland store (1503 8th St E), so delivery orders come from there. Use the delivery notes to say where to leave your order, e.g. “Leave at front door”.')),
     h('h3', {}, (o.method === 'delivery' ? 'Delivery' : 'Pickup') + ' date'),
     h('div', { class: 'days' }, ...nextDays(7).map(d => { const iso = localISO(d);
       return h('button', { class: 'chip day' + (o.date === iso ? ' on' : ''), 'aria-pressed': o.date === iso ? 'true' : 'false', onclick: () => { o.date = iso; save(); render(); } },
         h('b', {}, d.toLocaleDateString('en-CA', { weekday: 'short' })), d.toLocaleDateString('en-CA', { month: 'short', day: 'numeric' })); })),
     h('h3', {}, 'Timeslot'),
-    ...['Morning', 'Afternoon', 'Evening'].map(part => h('div', { class: 'slot-group' }, h('div', { class: 'slot-label' }, part),
-      h('div', { class: 'row wrap slots' }, ...WINDOWS.filter(w => w[2] === part).map(([k, l]) =>
-        h('button', { class: 'chip slot' + (o.window === k ? ' on' : ''), 'aria-pressed': o.window === k ? 'true' : 'false', onclick: () => { o.window = k; save(); render(); } }, l, o.method === 'delivery' && deliveryFee(o.date, k) != null ? h('span', { class: 'slot-fee' }, ' · ' + money(deliveryFee(o.date, k))) : null))))),
+    ...[...new Set(slotsFor(o.method).map(w => w[2]))].map(part => h('div', { class: 'slot-group' },
+      h('div', { class: 'slot-label' }, part + (o.method === 'delivery' ? ' · ' + money(slotsFor(o.method).find(w => w[2] === part)[3]) : '')),
+      h('div', { class: 'row wrap slots' }, ...slotsFor(o.method).filter(w => w[2] === part).map(([k, l]) =>
+        h('button', { class: 'chip slot' + (o.window === k ? ' on' : ''), 'aria-pressed': o.window === k ? 'true' : 'false', onclick: () => { o.window = k; save(); render(); } }, l))))),
     h('p', { class: 'quiet' }, 'Save-On shows which slots are open at checkout. We book this one, or check with you if it’s full.'),
     h('p', { class: 'quiet fee-line' }, fulfilFee().label + '.'),
     h('h3', {}, 'Substitutions'),
