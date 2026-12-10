@@ -3194,6 +3194,9 @@ function buildOrder(L) {
     totals: { itemCount: items.length, units: items.reduce((t, x) => t + x.qty, 0), groceries: Math.round(total * 100) / 100, fee: fee.amount, estimatedTotal: Math.round((total + (fee.amount || 0) * 1.05) * 100) / 100, saved: Math.round(L.saved * 100) / 100,
       note: 'Estimate. Save-On charges prices in effect on the pickup or delivery day, and weighed items by actual weight.' },
     meals: state.plan.map(m => RMAP[m.rid] ? RMAP[m.rid].name : m.rid),
+    // For order tracking: who the plan feeds and what to keep out of substitutes.
+    household: { people: Object.assign({}, state.household.people), mealsPerWeek: Object.assign({}, state.household.counts), diets: (state.household.diets || []).slice(), allergens: (state.household.allergens || []).slice() },
+    avoid: avoidList(),
     instructions: [
       'Open saveonfoods.com in ' + (o.method === 'delivery' ? 'Delivery mode to the customer’s address' : 'Pickup mode') + ' and make sure the store is Save-On-Foods Cumberland (store 5533).',
       'Make sure the user is signed in to their Save-On-Foods account' + (state.rewards ? ' and More Rewards card ' + state.rewards + ' is linked.' : '.'),
