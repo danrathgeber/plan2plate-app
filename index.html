@@ -592,6 +592,7 @@ nav.tabs button span { white-space: nowrap; }
 .order-row { padding: 14px 16px !important; box-sizing: border-box; background: #fff; border-radius: 16px; margin: 0 0 10px; }
 .order-row-total { flex-shrink: 0; }
 .od-test { margin-top: 8px; font-size: 13.5px; color: #5B6B62; }
+.od-item.subbed { background: #FFF6E5; margin: 0 -10px; padding: 6px 10px; border-radius: 8px; }
 
 </style>
 </head>
@@ -4503,7 +4504,7 @@ function openPastOrder(o) {
   const status = h('div', { class: 'od-test' }, 'Test order: this is what would have been ordered. Nothing was bought.');
   const f = o.fulfilment || {}, t = o.totals || {};
   const items = o.items || [];
-  const subs = items.filter(i => i.sub);
+  const madeSubs = h('div', {});
   const byAisle = {};
   for (const i of items) (byAisle[i.aisle || 'Other'] = byAisle[i.aisle || 'Other'] || []).push(i);
   openSheet(h('h2', {}, 'Order ' + o.id),
@@ -4516,16 +4517,13 @@ function openPastOrder(o) {
       t.estimatedTotal != null ? h('div', { class: 'od-line total' }, h('span', {}, 'Estimated total'), h('b', {}, money(t.estimatedTotal))) : null,
       t.saved ? h('div', { class: 'od-line' }, h('span', {}, 'Saved vs regular prices'), h('b', { class: 'good' }, money(t.saved))) : null,
       status),
-    subs.length ? h('details', { class: 'card subs-card', open: true },
-      h('summary', {}, h('b', {}, '🔁 Substitutes ready for ' + subs.length + ' item' + (subs.length > 1 ? 's' : '')), h('span', { class: 'quiet' }, ' · tap to hide')),
-      h('p', { class: 'quiet' }, 'If one of these is out of stock, the shopper swaps in the product shown. Each was picked to fit your allergies and food preferences. Swaps that were actually made show at the top of this order once it’s filled.'),
-      ...subs.map(i => h('div', { class: 'sub-row' }, h('div', {}, h('b', {}, i.name)), h('div', { class: 'sub-arrow' }, '→ ' + i.sub)))) : null,
+    madeSubs,
     o.meals && o.meals.length ? h('details', { class: 'card' }, h('summary', {}, h('b', {}, o.meals.length + ' meals planned')), h('ul', { class: 'od-meals' }, ...o.meals.map(m => h('li', {}, m)))) : null,
     items.length ? h('h3', {}, 'Items (' + items.length + ')') : h('p', { class: 'quiet' }, 'Loading the items in this order…'),
     ...Object.keys(byAisle).sort().map(a => h('div', { class: 'card od-aisle' }, h('div', { class: 'od-aisle-name' }, a),
       ...byAisle[a].map(i => h('div', { class: 'od-item' },
         h('span', { class: 'od-qty' }, i.qty + ' ×'),
-        h('span', { class: 'grow' }, i.name, i.onSale ? h('span', { class: 'tag sale' }, 'Sale') : null, i.sub ? h('span', { class: 'tag sub' }, '🔁 Sub ready') : null),
+        h('span', { class: 'grow' }, i.name, i.onSale ? h('span', { class: 'tag sale' }, 'Sale') : null, h('span', { class: 'subbed-tag' })),
         h('span', { class: 'od-price' }, money(i.lineTotal)))))),
     h('button', { class: 'btn secondary', style: 'margin-top:12px', onclick: () => openPastOrders() }, '← All orders'));
   // What happened to the order since (from the order database), e.g. Save-On's real total and any swaps made.
@@ -4536,8 +4534,23 @@ function openPastOrder(o) {
       if (!d.exists()) return;
       const r = d.data();
       const label = { new: 'Test order placed (not being filled yet)', filling: 'Being added to a Save-On cart', 'cart-ready': 'In the Save-On cart, waiting for payment', 'needs-attention': 'Needs attention', placed: 'Placed with Save-On-Foods' }[r.status] || r.status;
-      status.replaceChildren(h('div', { class: 'od-line' }, h('span', {}, 'Status'), h('b', {}, label)),
-        r.statusNote && r.status !== 'new' ? h('div', { class: 'subs-note' }, r.statusNote) : null);
+      status.replaceChildren(h('div', { class: 'od-line' }, h('span', {}, 'Status'), h('b', {}, label)));
+      // Substitutions actually made when the Save-On cart was filled, e.g. "Substitutions: oat milk for almond milk; ..."
+      const m = String(r.statusNote || '').match(/Substitutions?:\s*([^.]*)/i);
+      const swaps = m && !/^\s*(none|0)\b/i.test(m[1]) ? m[1].split(/;\s*/).map(x => x.trim()).filter(Boolean) : [];
+      if (swaps.length) {
+        madeSubs.replaceChildren(h('div', { class: 'card subs-card' }, h('h3', {}, '🔁 ' + swaps.length + ' item' + (swaps.length > 1 ? 's were' : ' was') + ' substituted'),
+          h('p', { class: 'quiet' }, 'These were out of stock, so the shopper swapped in a similar product that fits your allergies and preferences.'),
+          ...swaps.map(x => h('div', { class: 'sub-row sub-arrow' }, x))));
+        const rows = [...document.querySelectorAll('#sheet .od-item')];
+        for (const x of swaps) {
+          const [got, wanted] = x.split(/\s+for\s+/i);
+          if (!wanted) continue;
+          const w = wanted.toLowerCase();
+          const row = rows.find(el => el.querySelector('.grow').textContent.toLowerCase().includes(w));
+          if (row) { row.classList.add('subbed'); row.querySelector('.subbed-tag').replaceChildren(h('span', { class: 'tag sub' }, '🔁 Swapped for ' + got)); }
+        }
+      }
     } catch (e) { /* offline: show what we have */ }
   });
 }
