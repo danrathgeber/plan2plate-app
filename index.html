@@ -532,6 +532,15 @@ nav.tabs button span { white-space: nowrap; }
 .scan-status { margin-top: 8px; }
 .scan-alt { margin-top: 14px; padding: 12px 14px; border-radius: 12px; background: var(--card, #fff); border: 1px solid rgba(0,0,0,.08); }
 .scan-alt p { margin: 4px 0 10px; }
+/* Back / next buttons at the bottom of each step */
+.flow-nav { display: flex; justify-content: space-between; align-items: stretch; gap: 10px; margin: 26px 0 8px; padding-top: 16px; border-top: 1px solid rgba(0,0,0,.08); }
+.flow-nav .flow-back { flex: 0 0 auto; align-self: center; }
+.flow-nav .flow-next { flex: 0 1 auto; display: flex; flex-direction: column; align-items: flex-end; text-align: right; padding: 10px 18px; line-height: 1.2; margin-left: auto; }
+.flow-nav .flow-label { font-weight: 700; }
+.flow-nav .flow-sub { font-size: 12.5px; font-weight: 400; opacity: .85; margin-top: 2px; }
+/* Next step is quieter than each page's own main button (e.g. Place order) */
+.flow-nav .flow-next { background: #E6F6EC; color: #15703A; border: 1px solid #BFE6CC; box-shadow: none; }
+.flow-nav .flow-next:hover { background: #D7F0E0; }
 
 </style>
 </head>
@@ -2421,6 +2430,33 @@ const ICONS = {
 };
 
 let lastTab = null;
+// Tabs in the order a week goes: set up the household, check the pantry, plan meals, order, cook, see the savings.
+const TAB_ORDER = [['setup', 'Household'], ['pantry', 'Pantry'], ['plan', 'Plan'], ['list', 'Cart'], ['cook', 'Cook'], ['savings', 'Savings'], ['profile', 'Profile']];
+const FLOW = [
+  ['setup', 'Household', 'Who’s eating, allergies and diets'],
+  ['pantry', 'Pantry', 'Add what you already have'],
+  ['plan', 'Plan', 'See this week’s meals'],
+  ['list', 'Cart', 'Review and place your order'],
+  ['cook', 'Cook', 'Cook your meals step by step'],
+  ['savings', 'Savings', 'See what you saved'],
+];
+function goTab(id) {
+  if (id !== 'setup' && !state.setupDone) state.setupDone = true; // leaving Household the first time finishes setup
+  if (id === 'plan' && !state.plan.length && !(state.cooking && state.cooking.meals.length)) buildPlan(); // first visit: build the plan
+  save(); tab = id; render();
+}
+// Back and next buttons at the bottom of each step.
+function flowNav() {
+  const i = FLOW.findIndex(f => f[0] === tab);
+  if (i < 0) return null;
+  const prev = FLOW[i - 1];
+  const next = FLOW[i + 1] || ['plan', 'Plan next week', 'Start your next plan'];
+  return h('div', { class: 'flow-nav' },
+    prev ? h('button', { class: 'btn secondary flow-back', onclick: () => goTab(prev[0]) }, '← ' + prev[1]) : h('span'),
+    h('button', { class: 'btn flow-next', onclick: () => goTab(next[0]) },
+      h('span', { class: 'flow-label' }, (FLOW[i + 1] ? 'Next: ' : '') + next[1] + ' →'),
+      h('span', { class: 'flow-sub' }, next[2])));
+}
 function render() {
   if (!session) { renderAuth(); return; }
   root().classList.remove('auth-mode');
@@ -2434,8 +2470,9 @@ function render() {
   if (tab === 'savings') renderSavings(main);
   if (tab === 'setup') renderSetup(main);
   if (tab === 'profile') renderProfile(main);
+  main.append(flowNav());
   const tabs = h('nav', { class: 'tabs' },
-    ...[['plan', 'Plan'], ['pantry', 'Pantry'], ['list', 'Cart'], ['cook', 'Cook'], ['savings', 'Savings'], ['setup', 'Setup'], ['profile', 'Profile']]
+    ...TAB_ORDER
       .map(([id, label]) => h('button', { class: tab === id ? 'on' : '', 'aria-current': tab === id ? 'page' : null, onclick: () => { tab = id; render(); } }, svg(ICONS[id]), h('span', {}, label))));
   const r = root();
   const keepY = tab === lastTab ? window.scrollY : 0; // same tab: stay where you are; new tab: start at the top
@@ -2784,11 +2821,18 @@ function renderProfile(main) {
         cur.value = nw.value = nw2.value = ''; toast('Password changed');
       } }, 'Change password')));
   }
+  main.append(
+    brandCard(),
+    h('h2', {}, 'Prices'),
+    h('p', { class: 'quiet' }, 'Save-On-Foods Cumberland (Saskatoon) prices from the flyer that started ' + flyerDay() + ' (checked ' + PRICE_DATE + '). Prices and sales update automatically every Thursday morning when the new flyer starts.'),
+    typeof PHOTO_CREDITS !== 'undefined' ? h('p', {}, h('button', { class: 'linkish', onclick: openCredits }, 'Photo credits')) : '',
+    h('h2', {}, 'Reset'),
+    h('button', { class: 'btn small secondary', onclick: () => confirmSheet('Erase everything in this prototype?', () => { state = structuredClone(DEFAULT_STATE); setLogo(''); save(); tab = 'setup'; render(); }) }, 'Start over'));
 }
 
 function renderPlan(main) {
   const hh = state.household;
-  if (!state.setupDone) { main.append(h('p', { class: 'muted' }, 'Start in Setup to tell P2P about your household.')); return; }
+  if (!state.setupDone) { main.append(h('p', { class: 'muted' }, 'Start in Household to tell P2P who you’re feeding.')); return; }
   main.append(
     h('h2', {}, 'This week’s meals'),
     h('p', { class: 'quiet' }, 'Built from your settings, pantry and this week’s sales. Lock the meals you like, then Regenerate to replace the rest, or Swap one meal at a time.'),
@@ -3956,13 +4000,7 @@ function renderSetup(main) {
         : 'Brands like Kraft, Dairyland, Catelli and Heinz where they’re sold. Usually costs more.') ,
       h('p', { class: 'quiet' }, 'Fresh fruit and vegetables aren’t affected. You can still pick a specific product with “Other brands” on the Cart tab.'),
       h('p', { class: 'quiet' }, 'Your weekly cost comes from these two settings plus how many meals you plan and how many people eat each one.')),
-    h('button', { class: 'btn', onclick: () => { state.setupDone = true; buildPlan(); save(); tab = 'plan'; render(); } }, state.setupDone ? 'Save and rebuild plan' : 'Save and build my first plan'),
-    brandCard(),
-    h('h2', {}, 'Prices'),
-    h('p', { class: 'quiet' }, 'Save-On-Foods Cumberland (Saskatoon) prices from the flyer that started ' + flyerDay() + ' (checked ' + PRICE_DATE + '). Prices and sales update automatically every Thursday morning when the new flyer starts.'),
-    typeof PHOTO_CREDITS !== 'undefined' ? h('p', {}, h('button', { class: 'linkish', onclick: openCredits }, 'Photo credits')) : '',
-    h('h2', {}, 'Reset'),
-    h('button', { class: 'btn small secondary', onclick: () => confirmSheet('Erase everything in this prototype?', () => { state = structuredClone(DEFAULT_STATE); setLogo(''); save(); tab = 'setup'; render(); }) }, 'Start over'));
+    state.setupDone && state.plan.length ? h('button', { class: 'btn secondary', onclick: () => { buildPlan(); save(); tab = 'plan'; render(); toast('Plan rebuilt with your household settings'); } }, 'Rebuild my plan with these settings') : null);
 }
 
 // A list of foods the household names: type, pick a suggestion (or press Enter), remove with ✕.
