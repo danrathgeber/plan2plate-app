@@ -2913,6 +2913,7 @@ function renderPlan(main) {
       : h('p', { class: 'muted' }, 'No meals yet.'));
     return;
   }
+  main.append(lastWeekCard());
   const list = computeList();
   const servings = state.plan.reduce((t, m) => t + servingsOf(m), 0);
   main.append(h('div', { class: 'savebar' }, 'This plan costs ', h('b', {}, money(list.cost)), ' (' + money(list.cost / servings) + ' per serving, ' + servings + ' servings) and saves ',
@@ -3168,14 +3169,6 @@ function renderList(main) {
     ...(ex > 0 ? [h('p', { class: 'quiet' }, 'Includes ' + money(ex) + ' of grocery-list and other items.')] : []),
     ...(SHORT.length ? [shortCard(SHORT)] : []),
     h('div', { class: 'savebar' }, 'Savings: ', money(L.salePart), ' from this week’s sales, ', money(L.pantryPart), ' from fresh food you already have' + (L.carriedValue > 0.5 ? ' (including meals you skipped last week)' : '') + '.' + (L.shelfPart > 0.5 ? ' Shelf-stable pantry food (' + money(L.shelfPart) + ') is used too but not counted, since it keeps.' : '')));
-  if (!unmarked().length) main.append(wrapCard());
-  if (unmarked().length) {
-    main.append(h('div', { class: 'card row' },
-      h('div', { class: 'grow' }, h('b', {}, unmarked().length + ' meal' + (unmarked().length > 1 ? 's' : '') + ' from your last order not marked'),
-        h('div', { class: 'quiet' }, 'Tell P2P which were made or skipped so your pantry is right.')),
-      h('button', { class: 'btn small', onclick: () => openWrap() }, 'Review')));
-    if (state.wrapAsked !== planSig()) setTimeout(() => openWrap(), 0);
-  }
   if (state.groceryList.length) {
     const inc = fromList(), all = state.groceryList.length;
     main.append(h('div', { class: 'card row' },
@@ -3639,12 +3632,12 @@ function openWrap(after, init) {
   const confirm = () => {
     const made = meals.filter(m => pick.get(m) === 'cooked').length;
     const n = apply(m => pick.get(m));
-    bigToast('Last week updated', made + ' made, ' + (meals.length - made) + ' not made' + (n ? ', ' + n + ' moved to this week' : '') + '. You can change this on the Cart tab until you order.');
+    bigToast('Last week updated', made + ' made, ' + (meals.length - made) + ' not made' + (n ? ', ' + n + ' moved to this week' : '') + '. You can change this on the Plan tab until you order.');
     if (after) after();
   };
   const skipReview = () => {
     apply(() => 'cooked');
-    bigToast('All meals counted as made', 'Their ingredients came out of your pantry. You can change this on the Cart tab until you order.');
+    bigToast('All meals counted as made', 'Their ingredients came out of your pantry. You can change this on the Plan tab until you order.');
     if (after) after();
   };
   const actions = () => h('div', { style: 'margin:12px 0' },
@@ -3664,7 +3657,7 @@ function editWrap() {
   state.plan = state.plan.filter(m => !(m.carried && u.carried.includes(m.rid)));
   const picks = u.picks;
   state.wrapUndo = null; state.wrapAsked = planSig(); save(); render();
-  openWrap(() => { topUpPlan(); save(); render(); }, picks);
+  openWrap(() => { buildPlan(); save(); tab = 'plan'; render(); bigToast('Plan updated', 'Rebuilt around what’s in your pantry now. Locked meals were kept.'); }, picks);
 }
 // Fill the plan back up to the household's meal counts without changing the meals already in it.
 function topUpPlan() {
@@ -3673,12 +3666,26 @@ function topUpPlan() {
   buildPlan();
   for (const [m, l] of was) m.locked = l;
 }
+// Plan tab: last week's meals. Review them if they aren't marked yet, or change the answers until the next order.
+// Either way the plan is rebuilt afterwards around what's really in the pantry (locked meals stay).
+function reviewThenReplan() { openWrap(() => { buildPlan(); save(); tab = 'plan'; render(); bigToast('Plan updated', 'Rebuilt around what’s in your pantry now. Locked meals were kept.'); }); }
+function lastWeekCard() {
+  const n = unmarked().length;
+  if (n) {
+    if (state.wrapAsked !== planSig()) setTimeout(() => { if (!document.getElementById('sheet') && tab === 'plan') reviewThenReplan(); }, 0);
+    return h('div', { class: 'card row wrap-card' },
+      h('div', { class: 'grow' }, h('b', {}, n + ' meal' + (n > 1 ? 's' : '') + ' from your last order not marked'),
+        h('div', { class: 'quiet' }, 'Tell P2P which you made so your pantry is right. Your plan updates to match.')),
+      h('button', { class: 'btn small', onclick: () => reviewThenReplan() }, 'Review'));
+  }
+  return wrapCard();
+}
 function wrapCard() {
   const u = state.wrapUndo; if (!u || !u.picks) return null;
   const all = Object.values(u.picks), made = all.filter(p => p.choice === 'cooked').length;
   return h('div', { class: 'card row wrap-card' },
     h('div', { class: 'grow' }, h('b', {}, 'Last week: ' + made + ' made, ' + (all.length - made) + ' not made'),
-      h('div', { class: 'quiet' }, 'Change it before you order if something’s off. It sets what’s in your pantry.')),
+      h('div', { class: 'quiet' }, 'Change it before you order if something’s off. Your pantry and plan update to match.')),
     h('button', { class: 'btn small secondary', onclick: () => editWrap() }, 'Edit'));
 }
 
