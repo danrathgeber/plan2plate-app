@@ -3221,10 +3221,24 @@ function orderText(rec) {
     '',
     'Instructions:', ...rec.instructions.map(t => '- ' + t)].join('\n');
 }
+// Orders go to Firebase (orders/{id}) for signed-in accounts, so they reach Plan 2 Plate from any phone or computer.
+// The hosted demo copy also keeps its own order database.
 async function sendOrder(rec) {
+  let ok = false;
+  if (cloudOn()) {
+    try {
+      const f = await withTimeout(firebase(), 8000);
+      if (f && f.auth.currentUser) {
+        const data = JSON.parse(JSON.stringify(rec)); // drop anything Firestore can't store
+        await withTimeout(f.setDoc(f.doc(f.db, 'orders', rec.id), Object.assign(data, { uid: f.auth.currentUser.uid, email: f.auth.currentUser.email || '', status: 'new', submittedAt: f.serverTimestamp() })), 10000)
+          .then(r => { if (r === null) throw new Error('timeout'); });
+        ok = true;
+      }
+    } catch (e) { console.warn('Order not saved to Firebase', e); }
+  }
   const db = await getDb();
-  if (!db) return false;
-  try { await db.doc('orders/' + rec.id).set(rec); return true; } catch (e) { return false; }
+  if (db) { try { await db.doc('orders/' + rec.id).set(rec); ok = true; } catch (e) { /* keep the Firebase result */ } }
+  return ok;
 }
 function placeOrder(L) {
   const rec = buildOrder(L);
@@ -3242,7 +3256,8 @@ function openOrderSent(rec, ok) {
   openSheet(h('h2', {}, ok ? '✅ Order sent' : '✅ Order ready to send'),
     h('p', { class: 'quiet' }, ok
       ? 'We’ve got order ' + rec.id + '. We’ll fill your Save-On-Foods cart, then stop for you to check the total and pay.'
-      : 'Copy the order below and send it to us. We’ll fill your Save-On-Foods cart, then stop for you to check the total and pay.'),
+      : cloudOn() ? 'We couldn’t send it just now (check your connection). Copy the order below and email it to dan@plan2plate.com, and we’ll take it from there.'
+        : 'You’re testing without an account, so the order wasn’t sent. Sign up on the Profile tab to place real orders, or copy it below.'),
     h('div', { class: 'row wrap', style: 'margin:10px 0' },
       h('button', { class: 'btn', onclick: async () => { try { await navigator.clipboard.writeText(rec.orderBody); toast('Order copied'); } catch (e) { box.select(); toast('Select the text and copy it'); } } }, ok ? 'Copy order' : 'Copy order'),
       h('button', { class: 'btn secondary', onclick: () => closeSheet() }, 'Done')),
