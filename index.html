@@ -3165,6 +3165,7 @@ function renderList(main) {
     ...(ex > 0 ? [h('p', { class: 'quiet' }, 'Includes ' + money(ex) + ' of grocery-list and other items.')] : []),
     ...(SHORT.length ? [shortCard(SHORT)] : []),
     h('div', { class: 'savebar' }, 'Savings: ', money(L.salePart), ' from this week’s sales, ', money(L.pantryPart), ' from fresh food you already have' + (L.carriedValue > 0.5 ? ' (including meals you skipped last week)' : '') + '.' + (L.shelfPart > 0.5 ? ' Shelf-stable pantry food (' + money(L.shelfPart) + ') is used too but not counted, since it keeps.' : '')));
+  if (!unmarked().length) main.append(wrapCard());
   if (unmarked().length) {
     main.append(h('div', { class: 'card row' },
       h('div', { class: 'grow' }, h('b', {}, unmarked().length + ' meal' + (unmarked().length > 1 ? 's' : '') + ' from your last order not marked'),
@@ -3409,6 +3410,7 @@ function markOrdered(L) {
   state.groceryList = state.groceryList.filter(g => !listed.includes(g) && !g.have); // ordered items, and ones moved to the pantry, leave the list
   for (const g of state.groceryList) g.skip = false; // unticked ones come back ticked next time
   const fulfil = orderSummary();
+  state.wrapUndo = null; // last week's answers are final once the next order is placed
   const groceriesDay = state.order.method !== 'store' && state.order.date ? state.order.date : today(); // the plan's week starts when the food arrives
   state.order.date = ''; state.order.window = ''; // keep pickup/delivery choice and address for next week
   state.history.push({ date: today(), fulfil, cost: L.cost + ex, saved: L.saved, salePart: L.salePart, pantryPart: L.pantryPart, shelfPart: L.shelfPart, reused: L.carriedValue, meals: state.plan.length, freshItems: L.rows.filter(r => r.fresh && r.pantrySave > 0.005).map(r => [r.p.id, Math.round(r.pantrySave * 100) / 100]) });
@@ -3598,45 +3600,76 @@ function uncarry(m) {
 function planNextWeek() {
   openWrap(() => { buildPlan({ regen: true }); save(); tab = 'plan'; render(); toast('Next week’s plan is ready'); });
 }
-function openWrap(after) {
+function openWrap(after, init) {
   const meals = unmarked();
   if (!meals.length) { if (after) after(); return; }
-  const pick = new Map(meals.map(m => [m, 'cooked']));
-  const carry = new Map(meals.map(m => [m, true]));
+  const idx = m => state.cooking.meals.indexOf(m);
+  const pick = new Map(meals.map(m => [m, (init && init[idx(m)] && init[idx(m)].choice) || 'cooked']));
+  const carry = new Map(meals.map(m => [m, init && init[idx(m)] ? init[idx(m)].carry !== false : true]));
   const body = h('div', {});
   const draw = () => body.replaceChildren(...meals.map(m => {
     const r = RMAP[m.rid], v = pick.get(m);
     const chip = (k, l) => h('button', { class: 'chip' + (v === k ? ' on' : ''), 'aria-pressed': v === k ? 'true' : 'false', onclick: () => { pick.set(m, k); draw(); } }, l);
     return h('div', { class: 'card' },
-      h('div', { class: 'row' }, recipeArt(r, 'thumb'), h('div', { class: 'grow' }, h('b', {}, r.name), h('div', { class: 'row wrap seg' }, chip('cooked', '✓ Made'), chip('skipped', 'Skipped')))),
+      h('div', { class: 'row' }, recipeArt(r, 'thumb'), h('div', { class: 'grow' }, h('b', {}, r.name), h('div', { class: 'row wrap seg' }, chip('cooked', '✓ Made'), chip('skipped', '✗ Not made')))),
       v === 'skipped' ? h('label', { class: 'row check' },
         h('input', { type: 'checkbox', checked: carry.get(m), onchange: e => carry.set(m, e.target.checked) }),
         h('span', {}, 'Make it next week instead. It uses the food you already have, so only missing or expired items are ordered.')) : null);
   }));
   const setAll = k => { for (const m of meals) pick.set(m, k); draw(); };
   draw();
-  const confirm = () => {
-    let n = 0;
+  // Keep a copy of how things were, so the answers can be changed until the next order is placed.
+  const snapshot = () => ({ pantry: structuredClone(state.pantry), groceryList: structuredClone(state.groceryList), carry: (state.carry || []).slice(), cooking: structuredClone(state.cooking) });
+  const apply = choiceOf => {
+    const snap = snapshot(), picks = {}, carried = [];
     for (const m of meals) {
-      if (pick.get(m) === 'cooked') cookMeal(m);
-      else { m.skipped = true; if (carry.get(m)) { carryMeal(m); n++; } }
+      const c = choiceOf(m);
+      picks[idx(m)] = { choice: c, carry: carry.get(m) };
+      if (c === 'cooked') cookMeal(m);
+      else { m.skipped = true; if (carry.get(m)) { carryMeal(m); carried.push(m.rid); } }
     }
+    state.wrapUndo = Object.assign(snap, { picks, carried });
     state.wrapAsked = planSig();
     save(); closeSheet(); render();
-    toast(n ? n + ' skipped meal' + (n > 1 ? 's' : '') + ' added to this plan. List updated.' : 'Pantry updated');
+    return carried.length;
+  };
+  const confirm = () => {
+    const made = meals.filter(m => pick.get(m) === 'cooked').length;
+    const n = apply(m => pick.get(m));
+    bigToast('Last week updated', made + ' made, ' + (meals.length - made) + ' not made' + (n ? ', ' + n + ' moved to this week' : '') + '. You can change this on the Cart tab until you order.');
     if (after) after();
   };
-  // Skipping the review counts every meal as cooked, so their food comes out of the pantry.
-  const later = () => { for (const m of meals) cookMeal(m); state.wrapAsked = planSig(); save(); closeSheet(); render(); bigToast('All meals counted as made', 'Their ingredients came out of your pantry.'); if (after) after(); };
+  const skipReview = () => {
+    apply(() => 'cooked');
+    bigToast('All meals counted as made', 'Their ingredients came out of your pantry. You can change this on the Cart tab until you order.');
+    if (after) after();
+  };
   const actions = () => h('div', { style: 'margin:12px 0' },
-    h('div', { class: 'row' }, h('button', { class: 'btn accent', onclick: confirm }, 'Confirm'), h('button', { class: 'btn secondary', onclick: later }, 'Skip')),
-    h('p', { class: 'quiet', style: 'margin-top:6px' }, 'Skip counts every meal as made, so their ingredients come out of your pantry and none carry over.'));
+    h('div', { class: 'row' }, h('button', { class: 'btn accent', onclick: confirm }, 'Confirm'), h('button', { class: 'btn secondary', onclick: skipReview }, 'Skip review')),
+    h('p', { class: 'quiet', style: 'margin-top:6px' }, 'Skip review counts every meal as made, so their ingredients come out of your pantry and none carry over.'));
   openSheet(h('h2', {}, 'How did last week go?'),
-    h('p', { class: 'quiet' }, meals.length + ' meal' + (meals.length > 1 ? 's' : '') + ' from your last order weren’t marked. Made meals come out of your pantry; skipped meals leave their food in it.'),
+    h('p', { class: 'quiet' }, meals.length + ' meal' + (meals.length > 1 ? 's' : '') + ' from your last order. Tell P2P which ones you made: made meals come out of your pantry, and food for meals you didn’t make stays in it.'),
     actions(),
-    h('div', { class: 'row' }, h('button', { class: 'btn small secondary', onclick: () => setAll('cooked') }, 'All made'), h('button', { class: 'btn small secondary', onclick: () => setAll('skipped') }, 'All skipped')),
+    h('div', { class: 'row' }, h('button', { class: 'btn small secondary', onclick: () => setAll('cooked') }, 'All made'), h('button', { class: 'btn small secondary', onclick: () => setAll('skipped') }, 'None made')),
     body,
     actions());
+}
+// Change last week's answers before the next order: put things back as they were, then ask again.
+function editWrap() {
+  const u = state.wrapUndo; if (!u) return;
+  state.pantry = u.pantry; state.groceryList = u.groceryList; state.carry = u.carry; state.cooking = u.cooking;
+  state.plan = state.plan.filter(m => !(m.carried && u.carried.includes(m.rid)));
+  const picks = u.picks;
+  state.wrapUndo = null; state.wrapAsked = null; save(); render();
+  openWrap(null, picks);
+}
+function wrapCard() {
+  const u = state.wrapUndo; if (!u || !u.picks) return null;
+  const all = Object.values(u.picks), made = all.filter(p => p.choice === 'cooked').length;
+  return h('div', { class: 'card row wrap-card' },
+    h('div', { class: 'grow' }, h('b', {}, 'Last week: ' + made + ' made, ' + (all.length - made) + ' not made'),
+      h('div', { class: 'quiet' }, 'Change it before you order if something’s off. It sets what’s in your pantry.')),
+    h('button', { class: 'btn small secondary', onclick: () => editWrap() }, 'Edit'));
 }
 
 // ---------- grocery list sheet and the restock check before an order ----------
